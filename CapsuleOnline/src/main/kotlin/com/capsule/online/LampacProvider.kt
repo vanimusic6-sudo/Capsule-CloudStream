@@ -37,7 +37,24 @@ internal class LampacProvider(private val store:Store):MainAPI() {
         return try{own()}catch(x:CancellationException){throw x}catch(_:Exception){host()}
     }
     private val metadataCache=java.util.concurrent.ConcurrentHashMap<String,Pair<Long,JSONObject>>()
-    private fun cfg()=store.vodConfig()?:throw ErrorLoadingException("Для этого фильма нужен авторизованный HTTPS VOD-сервер. В настройках Capsule Online укажи адрес и пользовательский токен, выданные сервисом.")
+    private fun cfg()=store.vodConfig()
+    private suspend fun fromCatalog(kind:String,id:Int,season:Int?,episode:Int?,callback:(ExtractorLink)->Unit):Boolean {
+        val videos=try{store.authorizedVideos(kind,id,season,episode)}
+        catch(x:CancellationException){throw x}catch(_:Exception){emptyList()}
+        for(v in videos)callback(newExtractorLink(name,"Медиатека • "+v.voice,v.url){quality=v.quality})
+        return videos.isNotEmpty()
+    }
+    private suspend fun playback(t:Title,season:Int?,episode:Int?,callback:(ExtractorLink)->Unit):Boolean {
+        val local=fromCatalog(t.kind,t.id,season,episode,callback)
+        val c=cfg()
+        if(c==null){
+            if(local)return true
+            throw ErrorLoadingException("Нет подключённого авторизованного источника для этого фильма. Настрой HTTPS каталог или VOD-сервер.")
+        }
+        return try{emitLinks(c,t,season,episode,callback)||local}
+        catch(x:CancellationException){throw x}
+        catch(x:Exception){if(local)true else throw x}
+    }
     private suspend fun tmdb(path:String,params:Map<String,String> = emptyMap()):JSONObject {
         val token=ownKey()
         check(token.isNotBlank()){"Открой настройки расширения Capsule Online и добавь ключ TMDB"}
@@ -294,8 +311,7 @@ internal class LampacProvider(private val store:Store):MainAPI() {
             if(source=="maze"&&(season==null||episode==null||season !in 0..999||episode !in 1..9999))return@withPermit false
             val t=PublicCatalog.detail(source,key)?:return@withPermit false
             val id=t.tmdb?:throw ErrorLoadingException("Нет однозначного TMDB ID; видео не запрашивается")
-            val c=cfg()
-            return@withPermit emitLinks(c,Title(if(source=="maze")"tv" else "movie",id,t.name,t.name,t.year?:0,"",t.imdb.orEmpty()),season,episode,callback)
+            return@withPermit playback(Title(if(source=="maze")"tv" else "movie",id,t.name,t.name,t.year?:0,"",t.imdb.orEmpty()),season,episode,callback)
         }
         val json=if(data.length<=4096&&data.trimStart().startsWith("{"))runCatching{JSONObject(data)}.getOrNull() else null
         val p=data.split(':')
@@ -304,12 +320,23 @@ internal class LampacProvider(private val store:Store):MainAPI() {
         val kind=if(json!=null){if(season!=null||episode!=null)"tv" else "movie"}else p.firstOrNull().orEmpty()
         val id=(if(json!=null)json.optInt("tmdbID",0)else p.getOrNull(1)?.toIntOrNull())?.takeIf{it>0}?:return@withPermit false
         if(kind !in listOf("movie","tv")||kind=="tv"&&(season==null||episode==null||season !in 0..999||episode !in 1..9999)||json==null&&p.size!=(if(kind=="tv")4 else 2))return@withPermit false
+        // Metadata must not prevent an exact-ID lookup of already authorized media.
+        val local=fromCatalog(kind,id,season,episode,callback)
         val c=cfg()
-        val t=metadataChoice({title(details(kind,id),kind,id)},{
+        if(c==null){
+            if(local)return@withPermit true
+            throw ErrorLoadingException("Нет подключённого авторизованного источника для этого фильма.")
+        }
+        val t=fallback({metadataChoice({title(details(kind,id),kind,id)},{
             val n=json?.s("movieName")?.take(300)?:hostMetadata.load("https://www.themoviedb.org/$kind/$id")?.name?:error("TMDB title missing")
             Title(kind,id,n,n,0,"",if(kind=="movie")json?.s("imdbID").orEmpty() else "")
+        })},{
+            val alternative=try{PublicCatalog.byTmdb(kind,id)}catch(x:CancellationException){throw x}catch(_:Exception){null}
+            val n=alternative?.name?:json?.s("movieName")?.take(300).orEmpty()
+            Title(kind,id,n,n,alternative?.year?:0,"",alternative?.imdb.orEmpty())
         })
-        emitLinks(c,t,season,episode,callback)
+        try{emitLinks(c,t,season,episode,callback)||local}
+        catch(x:CancellationException){throw x}catch(x:Exception){if(local)true else throw x}
     }
     private suspend fun emitLinks(c:VodConfig,t:Title,season:Int?,episode:Int?,callback:(ExtractorLink)->Unit):Boolean {
         val sources=try { sources(c,t) }

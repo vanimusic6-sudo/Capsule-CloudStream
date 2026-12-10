@@ -55,5 +55,13 @@ internal object Rules {
             )
         }
     }
+    fun catalogVideos(items:List<Item>,kind:String,tmdb:Int,season:Int?,episode:Int?):List<Video> {
+        if(tmdb<=0||kind !in setOf("movie","tv"))return emptyList()
+        if(kind=="movie"&&(season!=null||episode!=null))return emptyList()
+        if(kind=="tv"&&(season==null||episode==null||season !in 0..999||episode !in 1..9999))return emptyList()
+        return sorted(items.filter{it.tmdb==tmdb&&it.series==(kind=="tv")}.flatMap{
+            if(kind=="movie")it.videos else it.episodes.filter{e->e.season==season&&e.number==episode}.flatMap{e->e.videos}
+        })
+    }
     fun image(path: String?, size: String) = path?.takeIf { it.matches(Regex("/[A-Za-z0-9_-]+\\.(jpg|jpeg|png|webp)")) && size in setOf("w500","w1280") }?.let { "https://image.tmdb.org/t/p/" + size + it }
 }

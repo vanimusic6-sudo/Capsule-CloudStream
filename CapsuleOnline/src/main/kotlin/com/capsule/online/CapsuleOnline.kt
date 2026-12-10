@@ -129,6 +129,12 @@ internal class Store(context: Context) {
     private val demo="""[{"id":"bbb","title":"Big Buck Bunny","year":2008,"plot":"© 2008 Blender Foundation / www.bigbuckbunny.org — CC BY 3.0","videos":[{"url":"https://download.blender.org/demo/movies/BBB/bbb_sunflower_1080p_30fps_normal.mp4","quality":1080,"voice":"Без слов"}]}]"""
     fun token()=vault.read("tmdb")
     fun settingsGeneration()=generation
+    fun hasConfiguredCatalogs()=endpoints().any{it.isNotBlank()}
+    suspend fun authorizedVideos(kind:String,id:Int,season:Int?,episode:Int?):List<Video> {
+        if(!hasConfiguredCatalogs())return emptyList()
+        val allowed=hosts()
+        return Rules.catalogVideos(entries(force=true),kind,id,season,episode).filter{Rules.allowed(it.url,allowed)}
+    }
     private data class PendingAccess(val root:String,val url:String?,val time:Long)
     @Volatile private var pendingAccess:PendingAccess?=null
     fun noteAccess(root:String,url:String?) {

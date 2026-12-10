@@ -102,7 +102,7 @@ internal object PublicCatalog {
         if(parts.size!=2||parts[0] !in setOf("ru","en")||parts[1].length>300)return t
         return try{
             val host=parts[0]+".wikipedia.org"
-            val url=VodRules.query("https://"+host+"/w/api.php",mapOf("action" to "query","format" to "json","formatversion" to "2","prop" to "extracts","exintro" to "1","explaintext" to "1","exchars" to "1000","titles" to parts[1]))
+            val url=VodRules.query("https://"+host+"/w/api.php",mapOf("action" to "query","format" to "json","formatversion" to "2","prop" to "extracts","exintro" to "1","explaintext" to "1","exchars" to "1000","redirects" to "1","titles" to parts[1]))
             val page=JSONObject(read(url)).optJSONObject("query")?.optJSONArray("pages")?.optJSONObject(0)
             val extract=page?.str("extract")?.take(1200)?:return t
             val source="https://"+host+"/wiki/"+java.net.URLEncoder.encode(parts[1].replace(' ','_'),"UTF-8")

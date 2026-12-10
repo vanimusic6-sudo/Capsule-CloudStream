@@ -85,5 +85,10 @@ fun main() {
     check(!PublicCatalogRules.imageFile("../secret.jpg"))
     check(PublicCatalogRules.freeImageLicense("Public domain"))
     check(!PublicCatalogRules.freeImageLicense("Fair use"))
+    check(Rules.catalogVideos(listOf(first,tv1),"movie",42,null,null)==listOf(a))
+    check(Rules.catalogVideos(listOf(first,tv1),"tv",42,1,2)==listOf(a))
+    check(Rules.catalogVideos(listOf(first,tv1),"tv",42,1,3).isEmpty())
+    check(Rules.catalogVideos(listOf(first),"movie",99,null,null).isEmpty())
+    check(Rules.catalogVideos(listOf(first),"movie",42,1,2).isEmpty())
     println("Rules checks passed")
 }
