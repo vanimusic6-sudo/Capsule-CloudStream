@@ -1,0 +1,42 @@
+package com.capsule.online
+
+import java.net.URI
+import java.net.URLEncoder
+
+internal data class VodConfig(val root:String,val token:String,val hosts:Set<String>)
+internal object VodRules {
+    fun root(value:String):Boolean {
+        if(!Rules.endpoint(value)) return false
+        val u=URI(value)
+        return u.rawPath.isNullOrEmpty()
+    }
+    private fun enc(s:String)=URLEncoder.encode(s,"UTF-8")
+    fun query(url:String,params:Map<String,String>):String {
+        if(params.isEmpty()) return url
+        return url+(if(URI(url).rawQuery==null) "?" else "&")+params.entries.joinToString("&"){enc(it.key)+"="+enc(it.value)}
+    }
+    fun route(root:String,raw:String):String? {
+        if(!root(root)||raw.length>8192||raw.any{it.isISOControl()||it.isWhitespace()||it=='\\'}) return null
+        val u=runCatching{URI(root+"/").resolve(raw)}.getOrNull()?:return null
+        val path=u.rawPath?:return null
+        if(!path.matches(Regex("/lite/[A-Za-z0-9_/-]+"))||path.split('/').any{it==".."||it=="."})return null
+        if(Rules.host(u.toString())!=Rules.host(root))return null
+        // Strip user credential fields supplied by remote links; only the configured token is sent.
+        val parts=u.rawQuery.orEmpty().split('&').filter{it.isNotBlank()}
+        val keep=parts.filter { rawPart ->
+            val name=runCatching { java.net.URLDecoder.decode(rawPart.substringBefore('='),"UTF-8") }.getOrNull()?.lowercase()
+            name!=null && name !in setOf("token","account_email","uid","nws_id","box_mac","rjson")
+        }
+        return root+path+(if(keep.isEmpty())"" else "?"+keep.joinToString("&"))
+    }
+    fun quality(value:String):Int {
+        val v=value.lowercase()
+        if(v.contains("4k")||v.contains("uhd"))return 2160
+        return Regex("""(?<!\d)(2160|1440|1080|720|576|540|480|360|240)(?!\d)""").find(v)?.value?.toIntOrNull()?:0
+    }
+    fun sourceRank(name:String,series:Boolean):Int {
+        val n=Rules.norm(name)
+        val order=if(series) listOf("alloha","rezka","vibix","filmix") else listOf("alloha","rezka","mirkino","filmix")
+        return order.indexOfFirst{n.contains(it)}.let{if(it<0)order.size else it}
+    }
+}
