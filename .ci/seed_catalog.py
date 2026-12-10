@@ -38,7 +38,7 @@ def films(genre):
                 x=v.get("time","").lstrip("+")[:4]
                 if x.isdigit() and 1880<=int(x)<=2100: year=int(x);break
         result.append(dict(source="wiki",id=key,name=name[:300],year=year))
-    return result[:18]
+    return result[:12]
 def shows():
     raw=get("https://api.tvmaze.com/shows",{"page":"0"})
     rows=[]

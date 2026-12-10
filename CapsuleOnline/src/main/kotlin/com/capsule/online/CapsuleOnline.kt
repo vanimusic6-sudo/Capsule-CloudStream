@@ -309,13 +309,12 @@ internal class Store(context: Context) {
             }
         })
         panel.addView(Button(a).apply {
-            text="Проверить VOD и TMDB"
+            text="Проверить доступ к видеосерверу"
             setOnClickListener {
                 val root=vodRoot.text.toString().trim().trimEnd('/')
                 val inputToken=vodToken.text.toString().trim()
-                val tmInput=TmdbRules.normalize(tm.text.toString())
                 val clearing=clear.isChecked
-                if(!VodRules.root(root)||!Rules.token(inputToken)||!TmdbRules.valid(tmInput)) {
+                if(!VodRules.root(root)||!Rules.token(inputToken)) {
                     Toast.makeText(a,"Проверь HTTPS адрес и токены",Toast.LENGTH_LONG).show()
                     return@setOnClickListener
                 }
@@ -329,14 +328,6 @@ internal class Store(context: Context) {
                                 catch(x:HttpStatus){label+": "+VodRules.httpMessage(x.status)}
                                 catch(_:Exception){label+": недоступен или ответ не соответствует API"}
                             }
-                            val meta=async { report("TMDB") {
-                                val key=if(clearing) "" else tmInput.ifEmpty{vault.read("tmdb")}
-                                if(key.isBlank()) "токен не задан" else {
-                                    val response=tmdbFetch("configuration",emptyMap(),key)
-                                    check(response.optJSONObject("images")!=null)
-                                    "токен принят"
-                                }
-                            }}
                             val vod=async { report("Lampac") {
                                 val key=if(clearing) "" else inputToken.ifEmpty{vault.read("vod:"+Rules.digest(root))}
                                 val url=VodRules.query(root+"/lite/events",mapOf("id" to "550","tmdb_id" to "550","source" to "tmdb","serial" to "0","life" to "false","rjson" to "true")+(if(key.isBlank())emptyMap()else mapOf("token" to key)))
@@ -356,7 +347,7 @@ internal class Store(context: Context) {
                                     else "неподдерживаемый ответ API"
                                 }
                             }}
-                            meta.await()+"\n"+vod.await()
+                            vod.await()
                         }
                         if(!a.isFinishing&&!a.isDestroyed) AlertDialog.Builder(a).setTitle("Проверка VOD").setMessage(result).setPositiveButton("OK",null).show()
                     } finally { isEnabled=true }

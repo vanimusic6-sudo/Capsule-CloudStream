@@ -109,7 +109,12 @@ internal class LampacProvider(private val store:Store):MainAPI() {
         // Native TMDB is still available for search/details and for subsequent pages.
         if(p==1){
             val seed=SeedCatalog.page(section.key)
-            if(seed.isNotEmpty())return newHomePageResponse(request,seed.map{publicCard(it)},!section.ranked)
+            return newHomePageResponse(request,seed.map{publicCard(it)},seed.isNotEmpty()&&!section.ranked)
+        }
+        // Continue snapshot shelves on their original public source, not a different catalog.
+        if(SeedCatalog.page(section.key).isNotEmpty()){
+            val items=try{PublicCatalog.home(section,p).map{publicCard(it)}}catch(x:CancellationException){throw x}catch(_:Exception){emptyList()}
+            return newHomePageResponse(request,items,items.isNotEmpty()&&p<500)
         }
         val result=fallback({
             if(section.tmdbGenre!=null&&!customMetadata())error("Use genre catalog")
