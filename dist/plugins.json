@@ -1,15 +1,15 @@
 [
   {
-    "url": "https://raw.githubusercontent.com/vanimusic6-sudo/Capsule-CloudStream/main/dist/CapsuleOnline-9.cs3",
+    "url": "https://raw.githubusercontent.com/vanimusic6-sudo/Capsule-CloudStream/main/dist/CapsuleOnline-10.cs3",
     "status": 3,
-    "version": 9,
+    "version": 10,
     "name": "Capsule Online",
     "internalName": "CapsuleOnline",
     "authors": [
       "Capsule"
     ],
-    "description": "Beta: optional TMDB, Wikidata, TVmaze and open films; authorized Lampac VOD; Skaz login not supported",
-    "fileSize": 123523,
+    "description": "Beta 0.10: expanded catalog, optional TMDB, authorized VOD and personal catalogs; Skaz login not supported",
+    "fileSize": 144093,
     "repositoryUrl": "https://github.com/vanimusic6-sudo/Capsule-CloudStream",
     "language": "ru",
     "tvTypes": [
@@ -17,6 +17,6 @@
       "TvSeries"
     ],
     "apiVersion": 1,
-    "fileHash": "bff1263a457380ddeba64343e7e2019c116c90c606f78a9f7fc5d6d314230fe3"
+    "fileHash": "a2113b566a41961bfe754fe03d6195c6e990ba0e17ef7db2d56affe731c0e7c2"
   }
 ]
