@@ -32,7 +32,7 @@ internal object VodRules {
         val parts=u.rawQuery.orEmpty().split('&').filter{it.isNotBlank()}
         val keep=parts.filter { rawPart ->
             val name=parameterName(rawPart)
-            name!=null && name !in setOf("token","account_email","uid","nws_id","box_mac","rjson")
+            name!=null && name !in setOf("token","account_email","uid","nws_id","box_mac","rjson","aesgcmkey","lcrqpasswd","accspasswd","profile_id")
         }
         return root+path+(if(keep.isEmpty())"" else "?"+keep.joinToString("&"))
     }

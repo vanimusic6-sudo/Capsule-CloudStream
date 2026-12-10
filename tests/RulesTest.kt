@@ -77,5 +77,13 @@ fun main() {
     check(PublicCatalogRules.wikiQuery("Матрица")=="haswbstatement:P31=Q11424 Матрица")
     check(PublicCatalogRules.titleRoute("https://capsule.invalid/vod","https://capsule.invalid/vod/open/tos")==("open" to "tos"))
     check(PublicCatalogRules.titleRoute("https://capsule.invalid/vod","https://capsule.invalid/vod/wiki/../Q42")==null)
+    check(CatalogSections.all.size==17)
+    check(CatalogSections.all.map{it.key}.distinct().size==17)
+    check(CatalogSections.movieQuery(CatalogSections.get("movie_comedy")!!).contains("P136=Q157443"))
+    check(CatalogSections.pageOffset(3,12)==24)
+    check(PublicCatalogRules.imageFile("Old film.jpg"))
+    check(!PublicCatalogRules.imageFile("../secret.jpg"))
+    check(PublicCatalogRules.freeImageLicense("Public domain"))
+    check(!PublicCatalogRules.freeImageLicense("Fair use"))
     println("Rules checks passed")
 }

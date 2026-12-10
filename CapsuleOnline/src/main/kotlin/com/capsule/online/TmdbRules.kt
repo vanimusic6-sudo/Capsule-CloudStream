@@ -23,7 +23,7 @@ internal object TmdbRules {
         val key=normalize(raw)
         require(valid(key)&&key.isNotEmpty()){"Укажи собственный API Key или Read Access Token TMDB"}
         require(path.matches(Regex("[A-Za-z0-9_/]+"))&&!path.contains("//"))
-        require(params.keys.all{it in setOf("language","page","query","include_adult","append_to_response")})
+        require(params.keys.all{it in setOf("language","page","query","include_adult","append_to_response","with_genres","sort_by","vote_count.gte")})
         val isV3=v3.matches(key)
         val url=VodRules.query("https://api.themoviedb.org/3/"+path,mapOf("language" to "ru-RU")+params+(if(isV3)mapOf("api_key" to key)else emptyMap()))
         return TmdbRequest(url,if(isV3)"" else key)

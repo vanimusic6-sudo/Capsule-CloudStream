@@ -20,7 +20,7 @@ internal class LampacProvider(private val store:Store):MainAPI() {
     override var lang="ru"
     override val supportedTypes=setOf(TvType.Movie,TvType.TvSeries)
     override val hasMainPage=true
-    override val mainPage=mainPageOf("open" to "Свободные фильмы • без аккаунта","movie" to "Фильмы","tv" to "Сериалы")
+    override val mainPage=mainPageOf(*CatalogSections.all.map{it.key to it.label}.toTypedArray())
     private val slots=Semaphore(4)
     private val resolveSlots=Semaphore(1)
     // Use the installed application's own public metadata API, not copied credentials.
@@ -37,7 +37,7 @@ internal class LampacProvider(private val store:Store):MainAPI() {
         return try{own()}catch(x:CancellationException){throw x}catch(_:Exception){host()}
     }
     private val metadataCache=java.util.concurrent.ConcurrentHashMap<String,Pair<Long,JSONObject>>()
-    private fun cfg()=store.vodConfig()?:error("Настрой HTTPS сервер Lampac в Capsule Online")
+    private fun cfg()=store.vodConfig()?:throw ErrorLoadingException("Для этого фильма нужен авторизованный HTTPS VOD-сервер. В настройках Capsule Online укажи адрес и пользовательский токен, выданные сервисом.")
     private suspend fun tmdb(path:String,params:Map<String,String> = emptyMap()):JSONObject {
         val token=ownKey()
         check(token.isNotBlank()){"Открой настройки расширения Capsule Online и добавь ключ TMDB"}
@@ -68,29 +68,43 @@ internal class LampacProvider(private val store:Store):MainAPI() {
     private fun publicCard(t:PublicTitle):SearchResponse {
         val u=mainUrl+"/"+t.source+"/"+t.id
         return if(t.source=="maze")newTvSeriesSearchResponse(t.name,u){year=t.year;posterUrl=t.poster}
-        else newMovieSearchResponse(t.name,u){year=t.year}
+        else newMovieSearchResponse(t.name,u){year=t.year;posterUrl=t.poster}
     }
     private fun openCard(f:OpenFilms.Film)=newMovieSearchResponse(f.title,mainUrl+"/open/"+f.id){year=f.year}
     private suspend fun <T> fallback(block:suspend ()->T,onFailure:suspend ()->T):T =
         try{block()}catch(x:CancellationException){throw x}catch(_:Exception){onFailure()}catch(_:LinkageError){onFailure()}
     override suspend fun getMainPage(page:Int,request:MainPageRequest):HomePageResponse {
-        if(request.data=="open")return newHomePageResponse(request,if(page==1)OpenFilms.list.map{openCard(it)}else emptyList(),false)
-        val kind=request.data.takeIf{it=="movie"||it=="tv"}?:return newHomePageResponse(request,emptyList(),false)
+        val section=CatalogSections.get(request.data)?:return newHomePageResponse(request,emptyList(),false)
+        if(section.kind=="open")return newHomePageResponse(request,if(page==1)OpenFilms.list.map{openCard(it)}else emptyList(),false)
+        val kind=section.kind
         val p=page.coerceIn(1,500)
-        return fallback({metadataChoice({
-            val m=tmdb("$kind/popular",mapOf("page" to p.toString()))
-            val cards=(m.optJSONArray("results")?:JSONArray()).rows().mapNotNull{card(it,kind)}
-            newHomePageResponse(request,cards,p<m.optInt("total_pages",1).coerceAtMost(500))
+        val result=fallback({
+            if(section.tmdbGenre!=null&&!customMetadata())error("Use genre catalog")
+            if(section.ranked&&kind=="movie"&&!customMetadata())error("Use ranked metadata")
+            metadataChoice({
+                val path=if(section.tmdbGenre!=null)"discover/"+kind else kind+"/"+(if(section.ranked)"top_rated" else "popular")
+                val args=mutableMapOf("page" to p.toString())
+                if(section.tmdbGenre!=null){args["with_genres"]=section.tmdbGenre.toString();args["sort_by"]="popularity.desc";args["include_adult"]="false"}
+                val m=tmdb(path,args)
+                val cards=(m.optJSONArray("results")?:JSONArray()).rows().mapNotNull{card(it,kind)}
+                check(cards.isNotEmpty())
+                newHomePageResponse(request,cards,p<m.optInt("total_pages",1).coerceAtMost(500))
+            },{
+                if(section.tmdbGenre!=null)error("Native genre API unavailable")
+                val result=hostMetadata.getMainPage(p,request)
+                val wanted=if(kind=="tv")TvType.TvSeries else TvType.Movie
+                val rows=result.items.filter{row->row.list.any{it.type==wanted}}
+                val items=(if(section.ranked)rows.getOrNull(1) else rows.firstOrNull())?.list.orEmpty().filter{it.type==wanted}
+                check(items.isNotEmpty())
+                newHomePageResponse(request,items,result.hasNext&&items.isNotEmpty())
+            })
         },{
-            val result=hostMetadata.getMainPage(p,request)
-            val wanted=if(kind=="tv")TvType.TvSeries else TvType.Movie
-            val items=result.items.firstOrNull{row->row.list.any{it.type==wanted}}?.list.orEmpty().filter{it.type==wanted}
-            check(items.isNotEmpty()){"TMDB returned no titles"}
-            newHomePageResponse(request,items,result.hasNext&&items.isNotEmpty())
-        })},{
-            val items=try{PublicCatalog.home(kind,p).map{publicCard(it)}}catch(x:CancellationException){throw x}catch(_:Exception){emptyList()}
-            newHomePageResponse(request,if(kind=="movie"&&items.isEmpty()&&p==1)OpenFilms.list.map{openCard(it)}else items,kind=="tv"&&items.isNotEmpty())
+            // Do not fabricate a top-rated movie row from Wikidata relevance order.
+            if(section.ranked&&kind=="movie")return@fallback newHomePageResponse(request,emptyList(),false)
+            val items=try{PublicCatalog.home(section,p).map{publicCard(it)}}catch(x:CancellationException){throw x}catch(_:Exception){emptyList()}
+            newHomePageResponse(request,items,items.isNotEmpty()&&p<500)
         })
+        return result
     }
     override suspend fun search(query:String):List<SearchResponse> {
         val q=query.trim().take(300)
@@ -132,12 +146,17 @@ internal class LampacProvider(private val store:Store):MainAPI() {
             }
             val t=PublicCatalog.detail(source,key)?:return null
             val credit=listOfNotNull(t.description,PublicCatalog.attribution(t),if(t.tmdb==null)"Нет однозначного идентификатора для поиска видео." else "Доступность видео зависит от подключённого авторизованного VOD-сервера.").joinToString("\n\n")
-            if(source=="wiki")return newMovieLoadResponse(t.name,url,TvType.Movie,"public:wiki:"+key){year=t.year;plot=credit}
+            if(source=="wiki")return newMovieLoadResponse(t.name,url,TvType.Movie,"public:wiki:"+key){year=t.year;plot=credit;posterUrl=t.poster}
             val eps=t.episodes.map{e->newEpisode("public:maze:"+key+":"+e.season+":"+e.episode,initializer={season=e.season;episode=e.episode;name=e.name},fix=false)}
-            return newTvSeriesLoadResponse(t.name,url,TvType.TvSeries,eps){year=t.year;plot=credit;posterUrl=t.poster}
+            return newTvSeriesLoadResponse(t.name,url,TvType.TvSeries,eps){year=t.year;plot=credit;posterUrl=t.poster;tags=t.genres;duration=t.runtime}
         }
         val (kind,id)=parseId(url)?:return null
-        return metadataChoice({loadCustom(url,kind,id)},{hostMetadata.load("https://www.themoviedb.org/$kind/$id")?.apply{apiName=this@LampacProvider.name}})
+        return fallback({
+            metadataChoice({loadCustom(url,kind,id)},{hostMetadata.load("https://www.themoviedb.org/$kind/$id")?.apply{apiName=this@LampacProvider.name}})?:error("TMDB details empty")
+        },{
+            val t=PublicCatalog.byTmdb(kind,id)?:throw ErrorLoadingException("Метаданные недоступны во всех каталогах")
+            load(mainUrl+"/"+t.source+"/"+t.id)?:throw ErrorLoadingException("Карточка недоступна")
+        })
     }
     private suspend fun loadCustom(url:String,kind:String,id:Int):LoadResponse {
         val o=details(kind,id)
@@ -213,8 +232,9 @@ internal class LampacProvider(private val store:Store):MainAPI() {
                 val u=quality.s(k)?:continue
                 if(VodRules.streamAllowed(c,u))videos.add(Video(u,VodRules.quality(k),voice))
             }
-            val direct=o.s("stream")?:o.s("url")
-            if(direct!=null&&VodRules.streamAllowed(c,direct))videos.add(Video(direct,VodRules.quality(o.s("maxquality").orEmpty()),voice))
+            for(direct in listOfNotNull(o.s("stream"),o.s("url")).distinct()){
+                if(VodRules.streamAllowed(c,direct))videos.add(Video(direct,VodRules.quality(o.s("maxquality").orEmpty()),voice))
+            }
         }
         while(queue.isNotEmpty()&&visited.size<10&&videos.size<40) {
             val task=queue.removeFirst()
@@ -224,7 +244,9 @@ internal class LampacProvider(private val store:Store):MainAPI() {
             if(o.optBoolean("rch",false))continue
             val rows=o.optJSONArray("data")?.rows()
             if(rows==null) {
-                if(o.s("method")=="play"&&(episode==null||task.matched)) add(o,task.voice.ifBlank{source.name})
+                val method=o.s("method")
+                if(method=="play"&&(episode==null||task.matched)) add(o,task.voice.ifBlank{source.name})
+                else if(method in setOf("call","link")&&(episode==null||task.matched))push(o.s("url"),task.voice,task.depth+1,task.matched)
                 continue
             }
             for(v in (o.optJSONArray("voice")?:JSONArray()).rows().take(8)) {
@@ -243,12 +265,13 @@ internal class LampacProvider(private val store:Store):MainAPI() {
                 if(method=="play") {
                     add(row,voice)
                     if(row.s("stream")!=null)push(row.s("stream"),voice,task.depth+1,true)
-                } else if(method=="link")push(row.s("url"),voice,task.depth+1,true)
+                } else if(method in setOf("link","call"))push(row.s("url"),voice,task.depth+1,true)
             }
         }
         return Rules.sorted(videos).take(30)
     }
     override suspend fun loadLinks(data:String,isCasting:Boolean,subtitleCallback:(SubtitleFile)->Unit,callback:(ExtractorLink)->Unit):Boolean = resolveSlots.withPermit {
+        if(data.length>4096)return@withPermit false
         if(data.startsWith("open:")){
             val f=OpenFilms.get(data.removePrefix("open:"))?:return@withPermit false
             callback(newExtractorLink(name,"Blender • "+f.title,f.url){quality=f.quality})
@@ -290,7 +313,7 @@ internal class LampacProvider(private val store:Store):MainAPI() {
         catch(x:HttpStatus){throw ErrorLoadingException(VodRules.httpMessage(x.status))}
         catch(x:UnsupportedVodResponse){throw ErrorLoadingException(x.message.orEmpty())}
         catch(_:Exception){throw ErrorLoadingException("Не удалось получить каталог видеопровайдеров")}
-        val found=mutableListOf<Pair<Source,Video>>()
+        val found=mutableSetOf<String>()
         // Cap concurrent work, preserve source priority, stop after enough usable results.
         for(batch in sources.chunked(2)) {
             val results=coroutineScope{batch.map{s->async{
@@ -299,11 +322,12 @@ internal class LampacProvider(private val store:Store):MainAPI() {
                 catch(x:AccessRequired){store.noteAccess(c.root,x.actionUrl);emptyList()}
                 s to videos
             }}.awaitAll()}
-            for((s,vs) in results)found.addAll(vs.map{s to it})
+            for((source,vs) in results)for(video in vs){
+                if(found.add(video.url))callback(newExtractorLink(name,source.name+" • "+video.voice,video.url){quality=video.quality})
+            }
             if(found.size>=12)break
         }
-        val available=found.distinctBy{it.second.url}
-        for((source,video) in available)callback(newExtractorLink(name,source.name+" • "+video.voice,video.url){quality=video.quality})
-        return available.isNotEmpty()
+        if(found.isEmpty())throw ErrorLoadingException("Авторизованный сервер не предоставил поддерживаемый поток. Проверь доступ, разрешённые домены видео и формат ответа.")
+        return true
     }
 }

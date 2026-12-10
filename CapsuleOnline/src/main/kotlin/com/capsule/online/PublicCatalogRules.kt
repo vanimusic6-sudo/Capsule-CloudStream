@@ -1,5 +1,7 @@
 package com.capsule.online
 internal object PublicCatalogRules {
+    fun imageFile(raw:String)=raw.length in 1..220&&raw.none{it.isISOControl()||it in "|#<>/\\"}&&raw.substringAfterLast('.').lowercase() in setOf("jpg","jpeg","png","webp")
+    fun freeImageLicense(raw:String)=raw in setOf("Public domain","CC0","CC0 1.0","PDM")
     fun wikiId(id:String)=id.matches(Regex("Q[1-9][0-9]{0,11}"))
     fun mazeId(id:String)=id.toIntOrNull()?.takeIf{it>0&&it.toString()==id}
     fun imdbId(id:String)=id.matches(Regex("tt[0-9]{5,12}"))
