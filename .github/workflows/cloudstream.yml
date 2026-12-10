@@ -9,6 +9,11 @@ on:
       - '*.gradle.kts'
       - '.github/workflows/cloudstream.yml'
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish only a verified, completed release'
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -52,6 +57,7 @@ jobs:
           path: CapsuleOnline/build/CapsuleOnline.cs3
           if-no-files-found: error
   publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
     needs: build
     runs-on: ubuntu-latest
     permissions:

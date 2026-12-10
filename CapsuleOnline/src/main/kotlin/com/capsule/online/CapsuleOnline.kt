@@ -37,7 +37,16 @@ class CapsulePlugin : Plugin() {
     override fun load(context: Context) {
         val store = Store(context.applicationContext)
         registerMainAPI(CapsuleProvider(store))
-        openSettings = { (context as? Activity)?.let { a -> a.runOnUiThread { store.settings(a) } } }
+        openSettings = { uiContext ->
+            var current=uiContext
+            for(i in 0 until 12) {
+                val a=current as? Activity
+                if(a!=null) { a.runOnUiThread { store.settings(a) }; break }
+                val next=(current as? android.content.ContextWrapper)?.baseContext ?: break
+                if(next===current) break
+                current=next
+            }
+        }
     }
 }
 
@@ -108,10 +117,11 @@ internal class Store(context: Context) {
     private val lock=Mutex()
     @Volatile private var cache: Triple<Long,Long,List<Item>>?=null
     @Volatile private var generation=0L
-    private fun feedKey(endpoint:String)="feed:"+java.security.MessageDigest.getInstance("SHA-256").digest(endpoint.toByteArray(Charsets.UTF_8)).joinToString(""){ "%02x".format(it.toInt() and 255) }
-    private val demo="""[{"id":"bbb","title":"Big Buck Bunny","year":2008,"plot":"© 2008 Blender Foundation / www.bigbuckbunny.org — CC BY 3.0","videos":[{"url":"https://download.blender.org/demo/movies/BBB/bbb_sunflower_1080p_30fps_normal.mp4","quality":1080,"voice":"Без слов"}]},{"id":"strike1925","title":"Стачка","year":1925,"plot":"Немой фильм Сергея Эйзенштейна. Русские интертитры. Wikimedia Commons: https://commons.wikimedia.org/wiki/File:Strike_(1925).webm — общественное достояние в России и США; статус в других странах может отличаться.","videos":[{"url":"https://upload.wikimedia.org/wikipedia/commons/c/c9/Strike_%281925%29.webm","quality":480,"voice":"Русские интертитры"}]}]"""
+    private fun feedKey(endpoint:String)="feed:"+Rules.digest(endpoint)
+    private fun endpoints()=listOf(prefs.getString("feed","").orEmpty(),prefs.getString("feed2","").orEmpty(),prefs.getString("feed3","").orEmpty())
+    private val demo="""[{"id":"bbb","title":"Big Buck Bunny","year":2008,"plot":"© 2008 Blender Foundation / www.bigbuckbunny.org — CC BY 3.0","videos":[{"url":"https://download.blender.org/demo/movies/BBB/bbb_sunflower_1080p_30fps_normal.mp4","quality":1080,"voice":"Без слов"}]}]"""
     fun token()=vault.read("tmdb")
-    fun hosts()=(prefs.getString("hosts","").orEmpty().split(',').map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }+setOf("download.blender.org","upload.wikimedia.org")).toSet()
+    fun hosts()=(prefs.getString("hosts","").orEmpty().split(',').map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }+setOf("download.blender.org")).toSet()
     private fun JSONObject.videos(h: Set<String>)=(optJSONArray("videos")?:JSONArray()).objects().take(30).mapNotNull { v ->
         val u=v.str("url")?.takeIf { Rules.allowed(it,h) } ?: return@mapNotNull null
         Video(u,v.optInt("quality",0).coerceIn(0,4320),v.str("voice")?.take(80)?:"Оригинал")
@@ -140,10 +150,23 @@ internal class Store(context: Context) {
         val now=android.os.SystemClock.elapsedRealtime()
         val gen=generation
         cache?.let { if(!force && it.first==gen && now-it.second<90_000) return@withLock it.third }
-        val endpoint=prefs.getString("feed","").orEmpty()
+        val endpoints=endpoints().filter { it.isNotBlank() }.distinct()
         val h=hosts()
-        val result=if(endpoint.isBlank()) parse(prefs.getString("catalog",demo)?:demo,h)
-            else parse(fetch(endpoint,vault.read(feedKey(endpoint)),1_000_000),h)
+        val result=if(endpoints.isEmpty()) parse(prefs.getString("catalog",demo)?:demo,h)
+        else {
+            val responses=coroutineScope {
+                endpoints.map { endpoint -> async {
+                    try {
+                        endpoint to parse(fetch(endpoint,vault.read(feedKey(endpoint)),1_000_000),h)
+                    } catch (x:CancellationException) { throw x }
+                    catch (_:Exception) { null }
+                } }.awaitAll()
+            }
+            val successful=responses.filterNotNull()
+            check(successful.isNotEmpty()) { "Все каталоги недоступны. Проверь подключение и авторизацию." }
+            // Keep namespace stable when a higher-priority source fails.
+            Rules.mergeCatalogs(endpoints.map { endpoint -> successful.firstOrNull { it.first==endpoint } ?: (endpoint to emptyList()) })
+        }
         check(gen==generation) { "Catalog settings changed; retry" }
         cache=Triple(gen,android.os.SystemClock.elapsedRealtime(),result)
         result
@@ -159,6 +182,10 @@ internal class Store(context: Context) {
         val host=field("Разрешённые домены видео, через запятую",prefs.getString("hosts","").orEmpty())
         val feed=field("HTTPS URL разрешённого JSON-каталога",prefs.getString("feed","").orEmpty())
         val ft=field("Bearer-токен каталога (пусто — оставить прежний)",secret=true)
+        val feed2=field("HTTPS URL второго каталога",prefs.getString("feed2","").orEmpty())
+        val ft2=field("Bearer-токен второго каталога",secret=true)
+        val feed3=field("HTTPS URL третьего каталога",prefs.getString("feed3","").orEmpty())
+        val ft3=field("Bearer-токен третьего каталога",secret=true)
         val clear=CheckBox(a).apply{text="Удалить сохранённые токены";panel.addView(this)}
         val local=field("Локальная медиатека JSON (если URL не задан)",prefs.getString("catalog",demo).orEmpty())
         panel.addView(Button(a).apply {
@@ -166,29 +193,63 @@ internal class Store(context: Context) {
             setOnClickListener { try { a.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://skaz.tv/lk/"))) } catch (_:Exception) {} }
         })
         panel.addView(TextView(a).apply{text="Skaz: привязка к этому расширению не поддерживается. This product uses the TMDB API but is not endorsed or certified by TMDB. themoviedb.org"})
+        val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
+        panel.addView(Button(a).apply {
+            text="Проверить подключение к каталогам"
+            setOnClickListener {
+                val inputs=listOf(feed to ft,feed2 to ft2,feed3 to ft3).map { (u,t) -> u.text.toString().trim() to t.text.toString().trim() }.filter { it.first.isNotBlank() }
+                if(inputs.isEmpty() || inputs.any { !Rules.endpoint(it.first)||!Rules.token(it.second) }) {
+                    Toast.makeText(a,"Проверь HTTPS URL и токены",Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                val allowed=host.text.toString().split(',').map{it.trim().lowercase(Locale.ROOT)}.filter{it.isNotEmpty()}.toSet()+"download.blender.org"
+                val clearStored=clear.isChecked
+                isEnabled=false
+                scope.launch {
+                    try {
+                        val report=withContext(Dispatchers.IO) {
+                            inputs.mapIndexed { index,(u,t) -> async {
+                                try {
+                                    val token=if(clearStored) "" else t.ifEmpty { vault.read(feedKey(u)) }
+                                    val entries=parse(fetch(u,token,1_000_000),allowed)
+                                    "${index+1}: подключён, доступно ${entries.size}"
+                                } catch (x:CancellationException) { throw x }
+                                catch (_:Exception) { "${index+1}: ошибка сети, токена или формата" }
+                            } }.awaitAll().joinToString("\n")
+                        }
+                        AlertDialog.Builder(a).setTitle("Проверка подключения").setMessage(report).setPositiveButton("OK",null).show()
+                    } finally { isEnabled=true }
+                }
+            }
+        })
         val dialog=AlertDialog.Builder(a).setTitle("Capsule Online • Beta").setView(ScrollView(a).apply{addView(panel)}).setNegativeButton("Отмена",null).setPositiveButton("Сохранить",null).create()
+        dialog.setOnDismissListener { scope.cancel() }
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 try {
-                    val t=tm.text.toString().trim();val f=ft.text.toString().trim()
-                    require(Rules.token(t)&&Rules.token(f))
+                    val t=tm.text.toString().trim()
+                    val endpointInputs=listOf(feed to ft,feed2 to ft2,feed3 to ft3).map { (u,s) -> u.text.toString().trim() to s.text.toString().trim() }
+                    require(Rules.token(t)&&endpointInputs.all { (u,s) -> Rules.token(s) && (u.isEmpty() && s.isEmpty() || Rules.endpoint(u)) })
+                    val active=endpointInputs.map { it.first }.filter { it.isNotEmpty() }
+                    require(active.distinct().size==active.size)
                     val h=host.text.toString().split(',').map{it.trim().lowercase(Locale.ROOT)}.filter{it.isNotEmpty()}.toSet()
                     require(h.size<=50 && h.all{Rules.host("https://"+it+"/")==it})
-                    val endpoint=feed.text.toString().trim()
-                    require(endpoint.isEmpty()||(Rules.host(endpoint)!=null && java.net.URI(endpoint).rawQuery==null))
                     val raw=local.text.toString()
                     require(rawCatalogSize(raw.length))
-                    if(endpoint.isEmpty()) require(parse(raw,h+setOf("download.blender.org","upload.wikimedia.org")).isNotEmpty())
-                    val old=prefs.getString("feed","").orEmpty()
+                    if(active.isEmpty()) require(parse(raw,h+setOf("download.blender.org")).isNotEmpty())
+                    val old=endpoints().filter { it.isNotEmpty() }
                     val updates=mutableMapOf<String,String?>()
-                    if(old.isNotEmpty() && (old!=endpoint || clear.isChecked)) updates[feedKey(old)]=null
-                    if(clear.isChecked){updates["tmdb"]=null;if(endpoint.isNotEmpty())updates[feedKey(endpoint)]=null}
-                    else {
+                    old.filter { it !in active || clear.isChecked }.forEach { updates[feedKey(it)]=null }
+                    if(clear.isChecked) {
+                        updates["tmdb"]=null
+                        active.forEach { updates[feedKey(it)]=null }
+                    } else {
                         if(t.isNotEmpty()) updates["tmdb"]=t
-                        if(f.isNotEmpty()){require(endpoint.isNotEmpty());updates[feedKey(endpoint)]=f}
+                        endpointInputs.filter { it.second.isNotEmpty() }.forEach { (u,s) -> updates[feedKey(u)]=s }
                     }
                     vault.save(updates)
-                    prefs.edit().putString("hosts",h.joinToString(",")).putString("feed",endpoint).putString("catalog",raw).apply()
+                    prefs.edit().putString("hosts",h.joinToString(",")).putString("feed",endpointInputs[0].first)
+                        .putString("feed2",endpointInputs[1].first).putString("feed3",endpointInputs[2].first).putString("catalog",raw).apply()
                     generation++
                     cache=null
                     dialog.dismiss()
@@ -242,7 +303,23 @@ internal class CapsuleProvider(private val store:Store):MainAPI() {
     override suspend fun search(query:String):List<SearchResponse> {
         val q=Rules.norm(query).take(300)
         if(q.isBlank())return emptyList()
-        return cards(store.entries().filter{Rules.norm(it.title).contains(q)}.take(40))
+        val items=store.entries()
+        val matches=items.filter { Rules.norm(it.title).contains(q) }
+        if(matches.size>=40) return cards(matches.take(40))
+        val token=try { store.token() } catch (_:Exception) { "" }
+        if(token.isBlank()) return cards(matches)
+        val encoded=java.net.URLEncoder.encode(query.trim().take(300),"UTF-8")
+        val remote=coroutineScope {
+            listOf("movie","tv").map { kind -> async {
+                try {
+                    val obj=JSONObject(fetch("https://api.themoviedb.org/3/search/"+kind+"?language=ru-RU&include_adult=false&query="+encoded,token,256_000))
+                    (obj.optJSONArray("results")?:JSONArray()).objects().mapNotNull { hit ->
+                        hit.optInt("id",0).takeIf { it>0 }?.let { kind to it }
+                    }.toSet()
+                } catch (x:CancellationException) { throw x } catch (_:Exception) { emptySet() }
+            } }.awaitAll().flatten().toSet()
+        }
+        return cards((matches+items.filter { it.tmdb!=null && (type(it) to it.tmdb) in remote }).distinctBy { it.id }.take(40))
     }
     private fun applyMeta(r:LoadResponse,i:Item,m:JSONObject?) {
         r.posterUrl=Rules.image(m?.str("poster_path"),"w500")?:i.poster
