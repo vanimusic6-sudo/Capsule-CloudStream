@@ -36,6 +36,28 @@ internal object VodRules {
         }
         return root+path+(if(keep.isEmpty())"" else "?"+keep.joinToString("&"))
     }
+    fun denied(accsdb:Boolean,blocked:Boolean,error:Any?,code:Int):Boolean =
+        accsdb||blocked||code>=300||when(error){
+            null,false -> false
+            is String -> error.isNotBlank()&&error!="null"&&error!="false"
+            is Number -> error.toDouble()!=0.0
+            else -> error.toString()!="null"
+        }
+    fun accountAction(root:String,raw:String):String? {
+        if(!root(root)||raw.length>2048)return null
+        val host=Rules.host(raw)?:return null
+        val origin=Rules.host(root)?:return null
+        // Only the configured service origin or the official Skaz account origin.
+        if(host!=origin&&!(origin.endsWith(".skaz.tv")&&host=="skaz.tv"))return null
+        val uri=URI(raw)
+        val path=uri.rawPath.orEmpty()
+        if(path.isEmpty()||path=="/"||path.startsWith("/lite/")||path.startsWith("/rch/")||path=="/lifeevents")return null
+        if(path.contains('%')||path.contains("//")||path.split('/').any{it=="."||it==".."})return null
+        // Reject redirect parameters; only operator-issued browser actions are supported.
+        val forbidden=setOf("redirect","redirect_uri","return","return_to","returnurl","next","target","callback","url")
+        if(uri.rawQuery.orEmpty().split('&').filter{it.isNotBlank()}.any{parameterName(it)==null||parameterName(it) in forbidden})return null
+        return raw
+    }
     fun httpMessage(status:Int):String=when(status) {
         401,403 -> "доступ отклонён; проверь подписку и пользовательский токен"
         404 -> "маршрут API недоступен"

@@ -140,6 +140,7 @@ internal class LampacProvider(private val store:Store):MainAPI() {
         var list=if(start.trimStart().startsWith("["))JSONArray(start) else JSONArray()
         if(!start.trimStart().startsWith("[")) {
             val first=JSONObject(start)
+            AccessResponse.check(first,c.root)
             list=first.optJSONArray("online")?:JSONArray()
             val key=first.s("memkey")
             if(first.optBoolean("life",false)&&key!=null&&key.length<=512&&!first.optBoolean("ready",false)) {
@@ -150,6 +151,7 @@ internal class LampacProvider(private val store:Store):MainAPI() {
                     val next=try {
                         JSONObject(request(c,c.root+"/lifeevents",mapOf("memkey" to key,"seen" to seen.toString())))
                     } catch(x:CancellationException){throw x}catch(_:Exception){break}
+                    AccessResponse.check(next,c.root)
                     val incoming=next.optJSONArray("online")
                     if(incoming!=null){list=incoming;seen=incoming.length()}
                     if(next.optBoolean("ready",false))break
@@ -159,6 +161,7 @@ internal class LampacProvider(private val store:Store):MainAPI() {
             if(list.length()==0&&!first.optBoolean("accsdb",false)) {
                 val fallback=request(c,c.root+"/lite/events",fields(t)+mapOf("life" to "false"))
                 if(fallback.trimStart().startsWith("["))list=JSONArray(fallback)
+                else AccessResponse.check(JSONObject(fallback),c.root)
             }
         }
         return list.rows().filter{it.optBoolean("show",true)&&!it.optBoolean("rch",false)}.mapNotNull{
@@ -191,7 +194,8 @@ internal class LampacProvider(private val store:Store):MainAPI() {
             val task=queue.removeFirst()
             if(!visited.add(task.url+"|"+task.extra.toString()))continue
             val o=try{JSONObject(request(c,task.url,task.extra))}catch(x:CancellationException){throw x}catch(_:Exception){continue}
-            if(o.optBoolean("rch",false)||o.optBoolean("accsdb",false))continue
+            AccessResponse.denial(o,c.root)?.let{throw it}
+            if(o.optBoolean("rch",false))continue
             val rows=o.optJSONArray("data")?.rows()
             if(rows==null) {
                 if(o.s("method")=="play"&&(episode==null||task.matched)) add(o,task.voice.ifBlank{source.name})
@@ -232,11 +236,21 @@ internal class LampacProvider(private val store:Store):MainAPI() {
             val n=json?.s("movieName")?.take(300)?:hostMetadata.load("https://www.themoviedb.org/$kind/$id")?.name?:error("TMDB title missing")
             Title(kind,id,n,n,0,"",if(kind=="movie")json?.s("imdbID").orEmpty() else "")
         })
-        val sources=try { sources(c,t) } catch(x:CancellationException){throw x}catch(_:Exception){return@withPermit false}
+        val sources=try { sources(c,t) }
+        catch(x:CancellationException){throw x}
+        catch(x:AccessRequired){store.noteAccess(c.root,x.actionUrl);throw ErrorLoadingException(x.message.orEmpty())}
+        catch(x:HttpStatus){throw ErrorLoadingException(VodRules.httpMessage(x.status))}
+        catch(x:UnsupportedVodResponse){throw ErrorLoadingException(x.message.orEmpty())}
+        catch(_:Exception){throw ErrorLoadingException("Не удалось получить каталог видеопровайдеров")}
         val found=mutableListOf<Pair<Source,Video>>()
         // Cap concurrent work, preserve source priority, stop after enough usable results.
         for(batch in sources.chunked(2)) {
-            val results=coroutineScope{batch.map{s->async{s to (withTimeoutOrNull(25_000){resolve(c,t,s,season,episode)}?:emptyList())}}.awaitAll()}
+            val results=coroutineScope{batch.map{s->async{
+                val videos=try{withTimeoutOrNull(25_000){resolve(c,t,s,season,episode)}?:emptyList()}
+                catch(x:CancellationException){throw x}
+                catch(x:AccessRequired){store.noteAccess(c.root,x.actionUrl);emptyList()}
+                s to videos
+            }}.awaitAll()}
             for((s,vs) in results)found.addAll(vs.map{s to it})
             if(found.size>=12)break
         }

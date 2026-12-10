@@ -128,6 +128,17 @@ internal class Store(context: Context) {
     private val demo="""[{"id":"bbb","title":"Big Buck Bunny","year":2008,"plot":"© 2008 Blender Foundation / www.bigbuckbunny.org — CC BY 3.0","videos":[{"url":"https://download.blender.org/demo/movies/BBB/bbb_sunflower_1080p_30fps_normal.mp4","quality":1080,"voice":"Без слов"}]}]"""
     fun token()=vault.read("tmdb")
     fun settingsGeneration()=generation
+    private data class PendingAccess(val root:String,val url:String?,val time:Long)
+    @Volatile private var pendingAccess:PendingAccess?=null
+    fun noteAccess(root:String,url:String?) {
+        if(prefs.getString("vodRoot","").orEmpty()==root)
+            pendingAccess=PendingAccess(root,url?.let{VodRules.accountAction(root,it)},android.os.SystemClock.elapsedRealtime())
+    }
+    private fun accessLink(root:String):String? {
+        val p=pendingAccess?:return null
+        if(p.root!=root||android.os.SystemClock.elapsedRealtime()-p.time>300_000)return null
+        return p.url
+    }
     fun vodConfig():VodConfig? {
         val root=prefs.getString("vodRoot","").orEmpty()
         return if(root.isBlank()) null else VodConfig(root,vault.read("vod:"+Rules.digest(root)),hosts()+setOfNotNull(Rules.host(root)))
@@ -213,6 +224,23 @@ internal class Store(context: Context) {
         })
         panel.addView(TextView(a).apply{text="Вход Skaz в браузере не привязывает CloudStream. Используй официальный личный кабинет; API стороннего VOD-клиента не подтверждён. This product uses the TMDB API but is not endorsed or certified by TMDB. themoviedb.org"})
         val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
+        panel.addView(Button(a).apply{
+            text="Открыть запрос доступа от видеосервера"
+            setOnClickListener{
+                val root=vodRoot.text.toString().trim().trimEnd('/')
+                val url=accessLink(root)
+                if(url==null) {
+                    Toast.makeText(a,"Нет подтверждённой ссылки. Сначала проверь доступ к своему VOD-серверу.",Toast.LENGTH_LONG).show()
+                } else {
+                    AlertDialog.Builder(a).setTitle("Вход на сайте сервиса")
+                        .setMessage("Открыть "+Rules.host(url)+" в браузере? Вход выполняется на сайте, не в расширении. После завершения повтори проверку доступа.")
+                        .setNegativeButton("Отмена",null).setPositiveButton("Открыть"){_,_->
+                            try{a.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}
+                            catch(_:Exception){Toast.makeText(a,"Не удалось открыть браузер",Toast.LENGTH_LONG).show()}
+                        }.show()
+                }
+            }
+        })
         panel.addView(Button(a).apply{
             text="Проверить только TMDB"
             setOnClickListener{
@@ -313,7 +341,11 @@ internal class Store(context: Context) {
                                     "API ответил, источников поиска: $count. Это не подтверждает доступ к видео."
                                 } else {
                                     val obj=JSONObject(trimmed)
-                                    if(obj.optBoolean("accsdb",false)) "сервер требует авторизацию"
+                                    val denied=AccessResponse.denial(obj,root)
+                                    if(denied!=null){
+                                        noteAccess(root,denied.actionUrl)
+                                        if(denied.actionUrl!=null)"сервер требует вход; доступна ссылка на сайт сервиса" else "сервер требует вход; проверенной ссылки нет"
+                                    } else if(obj.optBoolean("rch",false))"сервер требует неподдерживаемый клиентский мост"
                                     else "неподдерживаемый ответ API"
                                 }
                             }}
@@ -362,6 +394,7 @@ internal class Store(context: Context) {
                     prefs.edit().putString("vodRoot",root).putString("hosts",h.joinToString(",")).putString("feed",endpointInputs[0].first)
                         .putString("feed2",endpointInputs[1].first).putString("feed3",endpointInputs[2].first).putString("catalog",raw).apply()
                     generation++
+                    pendingAccess=null
                     cache=null
                     dialog.dismiss()
                 } catch (_:Exception) { local.error="Проверь URL, домены, JSON и хранилище токенов" }
