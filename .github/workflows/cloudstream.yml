@@ -49,6 +49,8 @@ jobs:
           test -f "$ANDROID_HOME/platforms/android-35/android.jar"
       - name: Compile Kotlin and run validation tests
         run: gradle --no-daemon :CapsuleOnline:jar :CapsuleOnline:checkRules :CapsuleOnline:stageDexClasspath
+      - name: Verify public catalog API contracts (no credentials)
+        run: python3 .ci/public_catalog_smoke.py
       - name: Package CS3
         run: bash .ci/package.sh
       - uses: actions/upload-artifact@v4

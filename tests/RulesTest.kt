@@ -70,5 +70,12 @@ fun main() {
     check(VodRules.accountAction("https://media.example.org","https://media.example.org/account?next=https%3A%2F%2Fevil.example.org")==null)
     check(VodRules.accountAction("https://media.example.org","https://media.example.org/lite/movie")==null)
     check(VodRules.accountAction("https://online.example.org","https://skaz.tv/lk/")==null)
+    check(PublicCatalogRules.wikiId("Q25188"))
+    check(!PublicCatalogRules.wikiId("Q0")&&!PublicCatalogRules.wikiId("../Q42"))
+    check(PublicCatalogRules.mazeId("123")==123&&PublicCatalogRules.mazeId("0123")==null)
+    check(PublicCatalogRules.imdbId("tt0133093"))
+    check(PublicCatalogRules.wikiQuery("Матрица")=="haswbstatement:P31=Q11424 Матрица")
+    check(PublicCatalogRules.titleRoute("https://capsule.invalid/vod","https://capsule.invalid/vod/open/tos")==("open" to "tos"))
+    check(PublicCatalogRules.titleRoute("https://capsule.invalid/vod","https://capsule.invalid/vod/wiki/../Q42")==null)
     println("Rules checks passed")
 }
