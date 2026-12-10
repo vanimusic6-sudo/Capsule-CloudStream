@@ -1,1 +1,22 @@
-[]
+[
+  {
+    "url": "https://raw.githubusercontent.com/vanimusic6-sudo/Capsule-CloudStream/main/dist/CapsuleOnline-3.cs3",
+    "status": 3,
+    "version": 3,
+    "name": "Capsule Online",
+    "internalName": "CapsuleOnline",
+    "authors": [
+      "Capsule"
+    ],
+    "description": "Beta: open sample films and authorized personal catalog; Russian TMDB metadata",
+    "fileSize": 38707,
+    "repositoryUrl": "https://github.com/vanimusic6-sudo/Capsule-CloudStream",
+    "language": "ru",
+    "tvTypes": [
+      "Movie",
+      "TvSeries"
+    ],
+    "apiVersion": 1,
+    "fileHash": "943b39e7a9c334d5065c0e0d154de01936a38b4564fdccc1351aae4597e48829"
+  }
+]
