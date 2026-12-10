@@ -36,5 +36,12 @@ fun main() {
     check(VodRules.quality("4K HDR")==2160)
     check(VodRules.quality("1080p")==1080)
     check(Rules.mergeCatalogs(catalogs.reversed()).map{it.id}.toSet()==ids.toSet())
+    val cfg=VodConfig("https://media.example.org","my-secret",h)
+    check(VodRules.streamAllowed(cfg,"https://media.example.org/video.m3u8?signature=signed"))
+    check(!VodRules.streamAllowed(cfg,"https://media.example.org/video.m3u8?token=my-secret"))
+    check(!VodRules.streamAllowed(cfg,"https://media.example.org/video.m3u8?%75id=123"))
+    check(!VodRules.streamAllowed(cfg,"https://media.example.org/lite/video"))
+    check(!VodRules.streamAllowed(cfg,"https://evil.example.org/video"))
+    check(VodRules.httpMessage(401)==VodRules.httpMessage(403))
     println("Rules checks passed")
 }

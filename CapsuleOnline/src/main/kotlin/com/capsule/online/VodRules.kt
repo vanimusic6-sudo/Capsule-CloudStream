@@ -36,10 +36,32 @@ internal object VodRules {
         }
         return root+path+(if(keep.isEmpty())"" else "?"+keep.joinToString("&"))
     }
+    fun httpMessage(status:Int):String=when(status) {
+        401,403 -> "доступ отклонён; проверь подписку и пользовательский токен"
+        404 -> "маршрут API недоступен"
+        429 -> "лимит запросов; повтори позже"
+        in 300..399 -> "перенаправление запрещено; проверь адрес сервера"
+        in 500..599 -> "ошибка сервера"
+        else -> "HTTP "+status
+    }
     fun quality(value:String):Int {
         val v=value.lowercase()
         if(v.contains("4k")||v.contains("uhd"))return 2160
         return Regex("""(?<!\d)(2160|1440|1080|720|576|540|480|360|240)(?!\d)""").find(v)?.value?.toIntOrNull()?:0
+    }
+    fun streamAllowed(config:VodConfig,url:String):Boolean {
+        if(!Rules.allowed(url,config.hosts))return false
+        val u=URI(url)
+        if(Rules.host(url)==Rules.host(config.root)&&
+            (u.rawPath.orEmpty().startsWith("/lite/")||u.rawPath=="/lifeevents"))return false
+        val sensitive=setOf("account_email","uid","nws_id","box_mac","aesgcmkey","lcrqpasswd","accspasswd")
+        for(part in u.rawQuery.orEmpty().split('&').filter{it.isNotBlank()}) {
+            val name=parameterName(part)?:return false
+            if(name in sensitive)return false
+            val value=runCatching{java.net.URLDecoder.decode(part.substringAfter('=',""),"UTF-8")}.getOrNull()?:return false
+            if(config.token.isNotBlank()&&value==config.token)return false
+        }
+        return true
     }
     fun sourceRank(name:String,series:Boolean):Int {
         val n=Rules.norm(name)

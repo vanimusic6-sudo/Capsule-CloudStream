@@ -84,6 +84,7 @@ internal class Vault(context: Context) {
         return String(c.doFinal(b.copyOfRange(12,b.size)),Charsets.UTF_8)
     }
 }
+internal class HttpStatus(val status:Int):java.io.IOException("HTTP "+status)
 internal suspend fun fetch(url: String, token: String, max: Int): String = withContext(Dispatchers.IO) {
     require(Rules.host(url) != null && Rules.token(token))
     val c = URL(url).openConnection() as HttpURLConnection
@@ -93,7 +94,8 @@ internal suspend fun fetch(url: String, token: String, max: Int): String = withC
         c.readTimeout=10000
         c.setRequestProperty("Accept","application/json")
         if(token.isNotEmpty()) c.setRequestProperty("Authorization","Bearer " + token)
-        check(c.responseCode in 200..299) { "HTTP " + c.responseCode }
+        val status=c.responseCode
+        if(status !in 200..299) throw HttpStatus(status)
         check(c.contentLength <= max)
         c.inputStream.use { stream ->
             val out=java.io.ByteArrayOutputStream()
@@ -107,7 +109,10 @@ internal suspend fun fetch(url: String, token: String, max: Int): String = withC
             }
             out.toString("UTF-8")
         }
-    } finally { c.disconnect() }
+    } catch(x:HttpStatus) { throw x }
+    catch(x:CancellationException) { throw x }
+    catch(_:java.io.IOException) { throw java.io.IOException("Сетевая ошибка HTTPS") }
+    finally { c.disconnect() }
 }
 private fun JSONObject.str(k: String) = optString(k,"").takeIf { it.isNotBlank() && it!="null" }
 private fun JSONArray.objects() = (0 until length()).mapNotNull { optJSONObject(it) }
@@ -226,6 +231,56 @@ internal class Store(context: Context) {
                             } }.awaitAll().joinToString("\n")
                         }
                         AlertDialog.Builder(a).setTitle("Проверка подключения").setMessage(report).setPositiveButton("OK",null).show()
+                    } finally { isEnabled=true }
+                }
+            }
+        })
+        panel.addView(Button(a).apply {
+            text="Проверить VOD и TMDB"
+            setOnClickListener {
+                val root=vodRoot.text.toString().trim().trimEnd('/')
+                val inputToken=vodToken.text.toString().trim()
+                val tmInput=tm.text.toString().trim()
+                val clearing=clear.isChecked
+                if(!VodRules.root(root)||!Rules.token(inputToken)||!Rules.token(tmInput)) {
+                    Toast.makeText(a,"Проверь HTTPS адрес и токены",Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                isEnabled=false
+                scope.launch {
+                    try {
+                        val result=withContext(Dispatchers.IO) {
+                            suspend fun report(label:String,action:suspend ()->String):String {
+                                return try { label+": "+action() }
+                                catch(x:CancellationException){throw x}
+                                catch(x:HttpStatus){label+": "+VodRules.httpMessage(x.status)}
+                                catch(_:Exception){label+": недоступен или ответ не соответствует API"}
+                            }
+                            val meta=async { report("TMDB") {
+                                val key=if(clearing) "" else tmInput.ifEmpty{vault.read("tmdb")}
+                                if(key.isBlank()) "токен не задан" else {
+                                    val response=JSONObject(fetch("https://api.themoviedb.org/3/configuration",key,256_000))
+                                    check(response.optJSONObject("images")!=null)
+                                    "токен принят"
+                                }
+                            }}
+                            val vod=async { report("Lampac") {
+                                val key=if(clearing) "" else inputToken.ifEmpty{vault.read("vod:"+Rules.digest(root))}
+                                val url=VodRules.query(root+"/lite/withsearch",if(key.isBlank())emptyMap()else mapOf("token" to key))
+                                val raw=fetch(url,"",256_000)
+                                val trimmed=raw.trimStart()
+                                if(trimmed.startsWith("[")) {
+                                    val count=JSONArray(trimmed).length()
+                                    "API ответил, источников поиска: $count. Это не подтверждает доступ к видео."
+                                } else {
+                                    val obj=JSONObject(trimmed)
+                                    if(obj.optBoolean("accsdb",false)) "сервер требует авторизацию"
+                                    else "неподдерживаемый ответ API"
+                                }
+                            }}
+                            meta.await()+"\n"+vod.await()
+                        }
+                        if(!a.isFinishing&&!a.isDestroyed) AlertDialog.Builder(a).setTitle("Проверка VOD").setMessage(result).setPositiveButton("OK",null).show()
                     } finally { isEnabled=true }
                 }
             }

@@ -146,10 +146,10 @@ internal class LampacProvider(private val store:Store):MainAPI() {
             val quality=o.optJSONObject("quality")
             if(quality!=null)for(k in quality.keys()) {
                 val u=quality.s(k)?:continue
-                if(Rules.allowed(u,c.hosts)&&VodRules.route(c.root,u)==null)videos.add(Video(u,VodRules.quality(k),voice))
+                if(VodRules.streamAllowed(c,u))videos.add(Video(u,VodRules.quality(k),voice))
             }
             val direct=o.s("stream")?:o.s("url")
-            if(direct!=null&&Rules.allowed(direct,c.hosts)&&VodRules.route(c.root,direct)==null)videos.add(Video(direct,VodRules.quality(o.s("maxquality").orEmpty()),voice))
+            if(direct!=null&&VodRules.streamAllowed(c,direct))videos.add(Video(direct,VodRules.quality(o.s("maxquality").orEmpty()),voice))
         }
         while(queue.isNotEmpty()&&visited.size<10&&videos.size<40) {
             val task=queue.removeFirst()
