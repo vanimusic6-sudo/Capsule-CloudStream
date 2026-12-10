@@ -24,3 +24,6 @@ The VOD settings include a diagnostic for TMDB and the authorized Lampac API. AP
 
 ## 0.7 catalog fix
 The primary provider is now Capsule Online (TMDB browsing); personal catalogs are under Capsule Library. Existing provider-specific bookmarks may need reselection. Browsing, search and details no longer depend on a configured VOD server. Both user-owned v3 API keys and v4 read tokens are supported. The separate TMDB check tests an actual popular catalog request. No TMDB credentials are distributed, and network restrictions are not bypassed. Successful metadata is cached in memory briefly. Skaz account binding remains unsupported; browser sign-in alone does not transfer a session.
+
+## Development: host TMDB metadata
+Catalog browsing defaults to the installed CloudStream TmdbProvider (public host API; no copied API credentials). A user-supplied key enables localized catalog requests; if that path fails, use the host metadata implementation, which may return English. The built-in provider is present in CloudStream v4.9.1 source; compilation alone does not establish runtime compatibility. Skaz VOD binding remains unimplemented. Do not publish as a completed release until live account, catalog and playback smoke tests pass.

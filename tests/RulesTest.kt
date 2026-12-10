@@ -54,5 +54,9 @@ fun main() {
     check(req4.bearer==v4&&!req4.url.contains(v4)&&req4.url.contains("a%26b"))
     check(runCatching{TmdbRules.request("../evil",emptyMap(),v3)}.isFailure)
     check(runCatching{TmdbRules.request("movie/popular",emptyMap(),"")}.isFailure)
+    check(TmdbRules.titleId("https://www.themoviedb.org/movie/123","https://capsule.invalid/vod")==("movie" to 123))
+    check(TmdbRules.titleId("https://capsule.invalid/vod/tv/42","https://capsule.invalid/vod")==("tv" to 42))
+    check(TmdbRules.titleId("https://www.themoviedb.org.evil.example/movie/123","https://capsule.invalid/vod")==null)
+    check(TmdbRules.titleId("https://www.themoviedb.org/movie/0","https://capsule.invalid/vod")==null)
     println("Rules checks passed")
 }

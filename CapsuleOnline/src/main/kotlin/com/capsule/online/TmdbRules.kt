@@ -12,6 +12,13 @@ internal object TmdbRules {
         val key=normalize(raw)
         return key.isEmpty()||(Rules.token(key)&&(v3.matches(key)||v4.matches(key)))
     }
+    fun titleId(url:String,localRoot:String):Pair<String,Int>? {
+        val prefix=listOf(localRoot,"https://www.themoviedb.org").firstOrNull{url.startsWith(it+"/")}?:return null
+        val p=url.removePrefix(prefix+"/").split('/')
+        if(p.size!=2||p[0] !in setOf("movie","tv"))return null
+        val id=p[1].toIntOrNull()?.takeIf{it>0}?:return null
+        return p[0] to id
+    }
     fun request(path:String,params:Map<String,String>,raw:String):TmdbRequest {
         val key=normalize(raw)
         require(valid(key)&&key.isNotEmpty()){"Укажи собственный API Key или Read Access Token TMDB"}

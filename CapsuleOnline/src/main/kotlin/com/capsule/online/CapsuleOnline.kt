@@ -190,7 +190,7 @@ internal class Store(context: Context) {
             return EditText(a).apply { setText(value);inputType=if(secret) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE;maxLines=if(secret)1 else 8;panel.addView(this) }
         }
         val tm=field("TMDB API Key (v3) или Read Access Token (v4)",secret=true)
-        panel.addView(TextView(a).apply{text=if(runCatching{token().isNotBlank()}.getOrDefault(false))"TMDB: ключ сохранён (пустое поле оставит его без изменений)" else "TMDB: ключ не задан. Для каталога нужен собственный ключ TMDB."})
+        panel.addView(TextView(a).apply{text=if(runCatching{token().isNotBlank()}.getOrDefault(false))"TMDB: ключ сохранён (пустое поле оставит его без изменений)" else "TMDB: используется штатный каталог CloudStream. Свой ключ необязателен; он включает русскую локализацию."})
         panel.addView(Button(a).apply{
             text="Получить ключ TMDB"
             setOnClickListener{try{a.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://www.themoviedb.org/settings/api")))}catch(_:Exception){Toast.makeText(a,"Открой themoviedb.org/settings/api",Toast.LENGTH_LONG).show()}}
@@ -225,7 +225,15 @@ internal class Store(context: Context) {
                         val report=withContext(Dispatchers.IO){
                             try{
                                 val key=if(clearing)"" else input.ifEmpty{token()}
-                                if(key.isBlank())"Ключ TMDB не задан" else {
+                                if(key.isBlank()) {
+                                    val host=object:com.lagradost.cloudstream3.metaproviders.TmdbProvider(){
+                                        override val useMetaLoadResponse=true
+                                    }
+                                    val result=host.getMainPage(1,MainPageRequest("Популярное","movie",false))
+                                    val count=result.items.sumOf{it.list.size}
+                                    check(count>0)
+                                    "Штатный TMDB CloudStream доступен: $count карточек"
+                                } else {
                                     val obj=tmdbFetch("movie/popular",mapOf("page" to "1"),key)
                                     val count=obj.optJSONArray("results")?.length()?:error("Invalid catalog")
                                     "TMDB доступен. Фильмов на первой странице: $count"

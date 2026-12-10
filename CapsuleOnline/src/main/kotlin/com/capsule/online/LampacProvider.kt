@@ -1,6 +1,7 @@
 package com.capsule.online
 
 import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.metaproviders.TmdbProvider
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import kotlinx.coroutines.*
@@ -22,10 +23,23 @@ internal class LampacProvider(private val store:Store):MainAPI() {
     override val mainPage=mainPageOf("movie" to "Популярные фильмы","tv" to "Популярные сериалы")
     private val slots=Semaphore(4)
     private val resolveSlots=Semaphore(1)
+    // Use the installed application's own public metadata API, not copied credentials.
+    private val hostMetadata=object:TmdbProvider(){
+        override var name="Capsule Online"
+        override var lang="ru"
+        override val useMetaLoadResponse=true
+        override val supportedTypes=setOf(TvType.Movie,TvType.TvSeries)
+    }
+    private fun ownKey()=runCatching{store.token()}.getOrDefault("")
+    private fun customMetadata()=ownKey().isNotBlank()
+    private suspend fun <T> metadataChoice(own:suspend ()->T,host:suspend ()->T):T {
+        if(!customMetadata())return host()
+        return try{own()}catch(x:CancellationException){throw x}catch(_:Exception){host()}
+    }
     private val metadataCache=java.util.concurrent.ConcurrentHashMap<String,Pair<Long,JSONObject>>()
     private fun cfg()=store.vodConfig()?:error("Настрой HTTPS сервер Lampac в Capsule Online")
     private suspend fun tmdb(path:String,params:Map<String,String> = emptyMap()):JSONObject {
-        val token=store.token()
+        val token=ownKey()
         check(token.isNotBlank()){"Открой настройки расширения Capsule Online и добавь ключ TMDB"}
         val key=store.settingsGeneration().toString()+":"+path+":"+params.toSortedMap()
         val now=android.os.SystemClock.elapsedRealtime()
@@ -54,21 +68,30 @@ internal class LampacProvider(private val store:Store):MainAPI() {
     override suspend fun getMainPage(page:Int,request:MainPageRequest):HomePageResponse {
         val kind=request.data.takeIf{it=="movie"||it=="tv"}?:return newHomePageResponse(request,emptyList(),false)
         val p=page.coerceIn(1,500)
-        val m=tmdb("$kind/popular",mapOf("page" to p.toString()))
-        val cards=(m.optJSONArray("results")?:JSONArray()).rows().mapNotNull{card(it,kind)}
-        return newHomePageResponse(request,cards,p<m.optInt("total_pages",1).coerceAtMost(500))
+        return metadataChoice({
+            val m=tmdb("$kind/popular",mapOf("page" to p.toString()))
+            val cards=(m.optJSONArray("results")?:JSONArray()).rows().mapNotNull{card(it,kind)}
+            newHomePageResponse(request,cards,p<m.optInt("total_pages",1).coerceAtMost(500))
+        },{
+            val result=hostMetadata.getMainPage(p,request)
+            val wanted=if(kind=="tv")TvType.TvSeries else TvType.Movie
+            val items=result.items.firstOrNull{row->row.list.any{it.type==wanted}}?.list.orEmpty().filter{it.type==wanted}
+            newHomePageResponse(request,items,result.hasNext&&items.isNotEmpty())
+        })
     }
     override suspend fun search(query:String):List<SearchResponse> {
         val q=query.trim().take(300)
         if(q.isBlank())return emptyList()
-        return coroutineScope { listOf("movie","tv").map{kind->async{
-            (tmdb("search/$kind",mapOf("query" to q,"include_adult" to "false")).optJSONArray("results")?:JSONArray()).rows().mapNotNull{card(it,kind)}
-        }}.awaitAll().flatten() }
+        return metadataChoice({
+            coroutineScope { listOf("movie","tv").map{kind->async{
+                (tmdb("search/$kind",mapOf("query" to q,"include_adult" to "false")).optJSONArray("results")?:JSONArray()).rows().mapNotNull{card(it,kind)}
+            }}.awaitAll().flatten() }
+        },{
+            hostMetadata.search(q,1)?.items.orEmpty().filter{it.type==TvType.Movie||it.type==TvType.TvSeries}
+        })
     }
     private fun parseId(url:String):Pair<String,Int>? {
-        if(!url.startsWith("$mainUrl/"))return null
-        val p=url.removePrefix("$mainUrl/").split('/')
-        return if(p.size==2&&p[0] in listOf("movie","tv")) p[1].toIntOrNull()?.takeIf{it>0}?.let{p[0] to it} else null
+        return TmdbRules.titleId(url,mainUrl)
     }
     private suspend fun details(kind:String,id:Int)=tmdb("$kind/$id",mapOf("append_to_response" to "external_ids"))
     private fun title(o:JSONObject,kind:String,id:Int):Title {
@@ -88,6 +111,9 @@ internal class LampacProvider(private val store:Store):MainAPI() {
     }
     override suspend fun load(url:String):LoadResponse? {
         val (kind,id)=parseId(url)?:return null
+        return metadataChoice({loadCustom(url,kind,id)},{hostMetadata.load("https://www.themoviedb.org/$kind/$id")?.apply{apiName=this@LampacProvider.name}})
+    }
+    private suspend fun loadCustom(url:String,kind:String,id:Int):LoadResponse {
         val o=details(kind,id)
         val t=title(o,kind,id)
         if(kind=="movie")return newMovieLoadResponse(t.name,url,TvType.Movie,"movie:$id"){metadata(this,o,t)}
@@ -194,14 +220,18 @@ internal class LampacProvider(private val store:Store):MainAPI() {
     }
     override suspend fun loadLinks(data:String,isCasting:Boolean,subtitleCallback:(SubtitleFile)->Unit,callback:(ExtractorLink)->Unit):Boolean = resolveSlots.withPermit {
         if(isCasting)return@withPermit false
+        val json=if(data.length<=4096&&data.trimStart().startsWith("{"))runCatching{JSONObject(data)}.getOrNull() else null
         val p=data.split(':')
-        if(p.size !in listOf(2,4)||p[0] !in listOf("movie","tv"))return@withPermit false
-        val id=p[1].toIntOrNull()?.takeIf{it>0}?:return@withPermit false
-        val season=p.getOrNull(2)?.toIntOrNull()
-        val episode=p.getOrNull(3)?.toIntOrNull()
-        if(p[0]=="tv"&&(season==null||episode==null||season !in 0..999||episode !in 1..9999)||p[0]=="movie"&&p.size!=2)return@withPermit false
+        val season=if(json!=null)json.optInt("season",-1).takeIf{it>=0} else p.getOrNull(2)?.toIntOrNull()
+        val episode=if(json!=null)json.optInt("episode",-1).takeIf{it>0} else p.getOrNull(3)?.toIntOrNull()
+        val kind=if(json!=null){if(season!=null||episode!=null)"tv" else "movie"}else p.firstOrNull().orEmpty()
+        val id=(if(json!=null)json.optInt("tmdbID",0)else p.getOrNull(1)?.toIntOrNull())?.takeIf{it>0}?:return@withPermit false
+        if(kind !in listOf("movie","tv")||kind=="tv"&&(season==null||episode==null||season !in 0..999||episode !in 1..9999)||json==null&&p.size!=(if(kind=="tv")4 else 2))return@withPermit false
         val c=cfg()
-        val t=title(details(p[0],id),p[0],id)
+        val t=metadataChoice({title(details(kind,id),kind,id)},{
+            val n=json?.s("movieName")?.take(300)?:hostMetadata.load("https://www.themoviedb.org/$kind/$id")?.name?:error("TMDB title missing")
+            Title(kind,id,n,n,0,"",if(kind=="movie")json?.s("imdbID").orEmpty() else "")
+        })
         val sources=try { sources(c,t) } catch(x:CancellationException){throw x}catch(_:Exception){return@withPermit false}
         val found=mutableListOf<Pair<Source,Video>>()
         // Cap concurrent work, preserve source priority, stop after enough usable results.
