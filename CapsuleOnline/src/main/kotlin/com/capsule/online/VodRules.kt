@@ -13,8 +13,15 @@ internal object VodRules {
     private fun enc(s:String)=URLEncoder.encode(s,"UTF-8")
     fun query(url:String,params:Map<String,String>):String {
         if(params.isEmpty()) return url
-        return url+(if(URI(url).rawQuery==null) "?" else "&")+params.entries.joinToString("&"){enc(it.key)+"="+enc(it.value)}
+        val uri=URI(url)
+        val names=params.keys.map{it.lowercase(java.util.Locale.ROOT)}.toSet()
+        val old=uri.rawQuery.orEmpty().split('&').filter{it.isNotBlank()&&parameterName(it) !in names}
+        val encoded=params.entries.map{enc(it.key)+"="+enc(it.value)}
+        return url.substringBefore('?')+"?"+(old+encoded).joinToString("&")
     }
+    private fun parameterName(part:String):String? = runCatching {
+        java.net.URLDecoder.decode(part.substringBefore('='),"UTF-8").lowercase(java.util.Locale.ROOT)
+    }.getOrNull()
     fun route(root:String,raw:String):String? {
         if(!root(root)||raw.length>8192||raw.any{it.isISOControl()||it.isWhitespace()||it=='\\'}) return null
         val u=runCatching{URI(root+"/").resolve(raw)}.getOrNull()?:return null
@@ -24,7 +31,7 @@ internal object VodRules {
         // Strip user credential fields supplied by remote links; only the configured token is sent.
         val parts=u.rawQuery.orEmpty().split('&').filter{it.isNotBlank()}
         val keep=parts.filter { rawPart ->
-            val name=runCatching { java.net.URLDecoder.decode(rawPart.substringBefore('='),"UTF-8") }.getOrNull()?.lowercase()
+            val name=parameterName(rawPart)
             name!=null && name !in setOf("token","account_email","uid","nws_id","box_mac","rjson")
         }
         return root+path+(if(keep.isEmpty())"" else "?"+keep.joinToString("&"))

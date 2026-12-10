@@ -32,6 +32,7 @@ fun main() {
     check(VodRules.route("https://media.example.org","/lite/movie?token=foreign&s=1")=="https://media.example.org/lite/movie?s=1")
     check(VodRules.route("https://media.example.org","https://evil.example.org/lite/movie")==null)
     check(VodRules.route("https://media.example.org","/lite/%2e%2e/admin")==null)
+    check(VodRules.query("https://media.example.org/lite/movie?title=old&TOKEN=bad&x=1",mapOf("title" to "new","token" to "ok"))=="https://media.example.org/lite/movie?x=1&title=new&token=ok")
     check(VodRules.quality("4K HDR")==2160)
     check(VodRules.quality("1080p")==1080)
     check(Rules.mergeCatalogs(catalogs.reversed()).map{it.id}.toSet()==ids.toSet())

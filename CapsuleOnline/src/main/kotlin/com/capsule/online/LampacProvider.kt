@@ -92,16 +92,40 @@ internal class LampacProvider(private val store:Store):MainAPI() {
         }}.awaitAll().flatten() }.take(1000)
         return newTvSeriesLoadResponse(t.name,url,TvType.TvSeries,episodes){metadata(this,o,t)}
     }
-    private fun fields(t:Title)=mapOf("id" to t.id.toString(),"tmdb_id" to t.id.toString(),"title" to t.name,"original_title" to t.original,"original_language" to t.language,"imdb_id" to t.imdb,"year" to t.year.toString(),"source" to "tmdb","serial" to if(t.kind=="tv")"1" else "0")
+    private fun fields(t:Title)=mapOf("id" to t.id.toString(),"tmdb_id" to t.id.toString(),"title" to t.name,"original_title" to t.original,"original_language" to t.language,"imdb_id" to t.imdb,"year" to t.year.toString(),"source" to "tmdb","external_ids" to "true","serial" to if(t.kind=="tv")"1" else "0")
     private suspend fun request(c:VodConfig,url:String,extra:Map<String,String> = emptyMap()):String {
         // No authentication sent to remote-provided hosts. Never follow redirects or challenges.
-        val route=VodRules.route(c.root,url)?:error("Unsupported provider route")
+        val route=if(url==c.root+"/lifeevents")url else VodRules.route(c.root,url)?:error("Unsupported provider route")
         val args=extra+mapOf("rjson" to "true")+(if(c.token.isNotBlank())mapOf("token" to c.token) else emptyMap())
         return slots.withPermit { fetch(VodRules.query(route,args),"",512_000) }
     }
     private suspend fun sources(c:VodConfig,t:Title):List<Source> {
-        val raw=request(c,c.root+"/lite/events",fields(t))
-        return JSONArray(raw).rows().filter{it.optBoolean("show",false)&&!it.optBoolean("rch",false)}.mapNotNull{
+        val start=request(c,c.root+"/lite/events",fields(t)+mapOf("life" to "true"))
+        var list=if(start.trimStart().startsWith("["))JSONArray(start) else JSONArray()
+        if(!start.trimStart().startsWith("[")) {
+            val first=JSONObject(start)
+            list=first.optJSONArray("online")?:JSONArray()
+            val key=first.s("memkey")
+            if(first.optBoolean("life",false)&&key!=null&&key.length<=512&&!first.optBoolean("ready",false)) {
+                val deadline=android.os.SystemClock.elapsedRealtime()+23_000
+                var seen=list.length()
+                for(attempt in 0 until 30) {
+                    if(android.os.SystemClock.elapsedRealtime()>=deadline)break
+                    val next=try {
+                        JSONObject(request(c,c.root+"/lifeevents",mapOf("memkey" to key,"seen" to seen.toString())))
+                    } catch(x:CancellationException){throw x}catch(_:Exception){break}
+                    val incoming=next.optJSONArray("online")
+                    if(incoming!=null){list=incoming;seen=incoming.length()}
+                    if(next.optBoolean("ready",false))break
+                    delay(350)
+                }
+            }
+            if(list.length()==0&&!first.optBoolean("accsdb",false)) {
+                val fallback=request(c,c.root+"/lite/events",fields(t)+mapOf("life" to "false"))
+                if(fallback.trimStart().startsWith("["))list=JSONArray(fallback)
+            }
+        }
+        return list.rows().filter{it.optBoolean("show",true)&&!it.optBoolean("rch",false)}.mapNotNull{
             val u=it.s("url")?.let{u->VodRules.route(c.root,u)}?:return@mapNotNull null
             Source(it.s("balanser")?:it.s("name")?:"Источник",u,it.optInt("index",999))
         }.distinctBy{it.url}.sortedWith(compareBy<Source>{VodRules.sourceRank(it.name,t.kind=="tv")}.thenBy{it.index}).take(8)
@@ -165,14 +189,14 @@ internal class LampacProvider(private val store:Store):MainAPI() {
         val id=p[1].toIntOrNull()?.takeIf{it>0}?:return@withPermit false
         val season=p.getOrNull(2)?.toIntOrNull()
         val episode=p.getOrNull(3)?.toIntOrNull()
-        if(p[0]=="tv"&&(season !in 0..999||episode !in 1..9999)||p[0]=="movie"&&p.size!=2)return@withPermit false
+        if(p[0]=="tv"&&(season==null||episode==null||season !in 0..999||episode !in 1..9999)||p[0]=="movie"&&p.size!=2)return@withPermit false
         val c=cfg()
         val t=title(details(p[0],id),p[0],id)
         val sources=try { sources(c,t) } catch(x:CancellationException){throw x}catch(_:Exception){return@withPermit false}
         val found=mutableListOf<Pair<Source,Video>>()
         // Cap concurrent work, preserve source priority, stop after enough usable results.
         for(batch in sources.chunked(2)) {
-            val results=coroutineScope{batch.map{s->async{s to resolve(c,t,s,season,episode)}}.awaitAll()}
+            val results=coroutineScope{batch.map{s->async{s to (withTimeoutOrNull(25_000){resolve(c,t,s,season,episode)}?:emptyList())}}.awaitAll()}
             for((s,vs) in results)found.addAll(vs.map{s to it})
             if(found.size>=12)break
         }
