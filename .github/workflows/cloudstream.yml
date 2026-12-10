@@ -47,6 +47,8 @@ jobs:
           gh api -H 'Accept: application/octet-stream' /repos/recloudstream/cloudstream/releases/assets/852020677 > .ci/host/classes.jar
           echo '935f2f554bc4337a63e88e2d75c180e6cdb46a43bf5f060064b623fcccb24255  .ci/host/classes.jar' | sha256sum --check
           test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+      - name: Generate and validate independent home catalog
+        run: python3 .ci/seed_catalog.py
       - name: Compile Kotlin and run validation tests
         run: gradle --no-daemon :CapsuleOnline:jar :CapsuleOnline:checkRules :CapsuleOnline:stageDexClasspath
       - name: Verify public catalog API contracts (no credentials)
@@ -59,7 +61,7 @@ jobs:
           path: CapsuleOnline/build/CapsuleOnline.cs3
           if-no-files-found: error
   publish:
-    if: (github.event_name == 'workflow_dispatch' && inputs.publish_release == true) || (github.event_name == 'push' && github.event.head_commit.message == 'Publish Capsule Online 0.10 beta')
+    if: (github.event_name == 'workflow_dispatch' && inputs.publish_release == true) || (github.event_name == 'push' && github.event.head_commit.message == 'Publish Capsule Online 0.11 beta')
     needs: build
     runs-on: ubuntu-latest
     permissions:

@@ -21,6 +21,7 @@ internal class LampacProvider(private val store:Store):MainAPI() {
     override val supportedTypes=setOf(TvType.Movie,TvType.TvSeries)
     override val hasMainPage=true
     override val mainPage=mainPageOf(*CatalogSections.all.map{it.key to it.label}.toTypedArray())
+    private val library=CapsuleProvider(store)
     private val slots=Semaphore(4)
     private val resolveSlots=Semaphore(1)
     // Use the installed application's own public metadata API, not copied credentials.
@@ -91,10 +92,25 @@ internal class LampacProvider(private val store:Store):MainAPI() {
     private suspend fun <T> fallback(block:suspend ()->T,onFailure:suspend ()->T):T =
         try{block()}catch(x:CancellationException){throw x}catch(_:Exception){onFailure()}catch(_:LinkageError){onFailure()}
     override suspend fun getMainPage(page:Int,request:MainPageRequest):HomePageResponse {
+        if(request.data=="library"){
+            val items=try{library.getMainPage(page,MainPageRequest("Личная медиатека","movies",false)).items.flatMap{it.list}+library.getMainPage(page,MainPageRequest("Личная медиатека","series",false)).items.flatMap{it.list}}
+                catch(x:CancellationException){throw x}catch(_:Exception){emptyList()}
+            val remapped=items.map{r->
+                if(r.type==TvType.TvSeries)newTvSeriesSearchResponse(r.name,r.url){posterUrl=r.posterUrl;year=(r as? TvSeriesSearchResponse)?.year}
+                else newMovieSearchResponse(r.name,r.url){posterUrl=r.posterUrl;year=(r as? MovieSearchResponse)?.year}
+            }
+            return newHomePageResponse(request,remapped,remapped.size>=20)
+        }
         val section=CatalogSections.get(request.data)?:return newHomePageResponse(request,emptyList(),false)
         if(section.kind=="open")return newHomePageResponse(request,if(page==1)OpenFilms.list.map{openCard(it)}else emptyList(),false)
         val kind=section.kind
         val p=page.coerceIn(1,500)
+        // The installed snapshot makes first launch independent of API reachability.
+        // Native TMDB is still available for search/details and for subsequent pages.
+        if(p==1){
+            val seed=SeedCatalog.page(section.key)
+            if(seed.isNotEmpty())return newHomePageResponse(request,seed.map{publicCard(it)},!section.ranked)
+        }
         val result=fallback({
             if(section.tmdbGenre!=null&&!customMetadata())error("Use genre catalog")
             metadataChoice({
@@ -161,6 +177,9 @@ internal class LampacProvider(private val store:Store):MainAPI() {
         r.duration=o.optInt("runtime",0).takeIf{it>0}
     }
     override suspend fun load(url:String):LoadResponse? {
+        if(url.startsWith("https://capsule.invalid/")&&!url.startsWith(mainUrl+"/")){
+            return library.load(url)?.apply{apiName=this@LampacProvider.name}
+        }
         PublicCatalogRules.titleRoute(mainUrl,url)?.let{(source,key)->
             if(source=="open"){
                 val film=OpenFilms.get(key)?:return null
@@ -294,6 +313,10 @@ internal class LampacProvider(private val store:Store):MainAPI() {
     }
     override suspend fun loadLinks(data:String,isCasting:Boolean,subtitleCallback:(SubtitleFile)->Unit,callback:(ExtractorLink)->Unit):Boolean = resolveSlots.withPermit {
         if(data.length>4096)return@withPermit false
+        val parts=data.split(':')
+        if(parts.size in listOf(1,3)&&Rules.id(parts[0])&&parts[0] !in setOf("movie","tv","public","open")){
+            return@withPermit library.loadLinks(data,isCasting,subtitleCallback,callback)
+        }
         if(data.startsWith("open:")){
             val f=OpenFilms.get(data.removePrefix("open:"))?:return@withPermit false
             callback(newExtractorLink(name,"Blender • "+f.title,f.url){quality=f.quality})

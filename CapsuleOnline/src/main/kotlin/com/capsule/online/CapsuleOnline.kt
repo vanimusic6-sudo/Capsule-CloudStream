@@ -37,7 +37,6 @@ class CapsulePlugin : Plugin() {
     override fun load(context: Context) {
         val store = Store(context.applicationContext)
         registerMainAPI(LampacProvider(store))
-        registerMainAPI(CapsuleProvider(store))
         openSettings = { uiContext ->
             var current=uiContext
             for(i in 0 until 12) {
@@ -364,7 +363,7 @@ internal class Store(context: Context) {
                 }
             }
         })
-        val dialog=AlertDialog.Builder(a).setTitle("Capsule Online • Beta").setView(ScrollView(a).apply{addView(panel)}).setNegativeButton("Отмена",null).setPositiveButton("Сохранить",null).create()
+        val dialog=AlertDialog.Builder(a).setTitle("Capsule Online 0.11 • Источники и доступ").setView(ScrollView(a).apply{addView(panel)}).setNegativeButton("Отмена",null).setPositiveButton("Сохранить",null).create()
         dialog.setOnDismissListener { scope.cancel() }
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {

@@ -18,7 +18,8 @@ internal object CatalogSections {
         Section("tv_scifi","Фантастические сериалы","tv","Science-Fiction",tmdbGenre=10765),
         Section("tv_action","Приключенческие сериалы","tv","Action",tmdbGenre=10759),
         Section("tv_mystery","Детективы и тайны","tv","Mystery",tmdbGenre=9648),
-        Section("open","Свободные фильмы • без аккаунта","open")
+        Section("open","Свободные фильмы • без аккаунта","open"),
+        Section("library","Подключённая медиатека","library")
     )
     fun get(key:String)=all.firstOrNull{it.key==key}
     fun movieQuery(s:Section):String {

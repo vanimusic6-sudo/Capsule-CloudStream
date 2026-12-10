@@ -1,7 +1,7 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins { kotlin("jvm") }
-version = 10
+version = 11
 val sdkRoot = providers.environmentVariable("ANDROID_HOME").orElse(providers.environmentVariable("ANDROID_SDK_ROOT"))
 val androidJar = sdkRoot.map { file("$it/platforms/android-35/android.jar") }
 val hostJar = rootProject.layout.projectDirectory.file(".ci/host/classes.jar")
@@ -9,6 +9,7 @@ val hostJar = rootProject.layout.projectDirectory.file(".ci/host/classes.jar")
 kotlin {
     jvmToolchain(17)
     compilerOptions { jvmTarget.set(JvmTarget.JVM_1_8) }
+    sourceSets.named("main") { kotlin.srcDir(layout.buildDirectory.dir("generated/catalog")) }
     sourceSets.named("test") { kotlin.srcDir(rootProject.file("tests")) }
 }
 tasks.withType<JavaCompile>().configureEach { options.release.set(8) }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 build=CapsuleOnline/build
-input="$build/libs/CapsuleOnline-10.jar"
+input="$build/libs/CapsuleOnline-11.jar"
 out="$build/dex"
 test -f "$input"
 mkdir -p "$out"
@@ -21,7 +21,7 @@ root=Path("CapsuleOnline/build")
 dex=root/"dex"/"classes.dex"
 assert dex.is_file() and dex.read_bytes().startswith(b"dex\n")
 assert len(list(dex.parent.glob("*.dex")))==1
-manifest={"pluginClassName":"com.capsule.online.CapsulePlugin","name":"CapsuleOnline","version":10,"requiresResources":False}
+manifest={"pluginClassName":"com.capsule.online.CapsulePlugin","name":"CapsuleOnline","version":11,"requiresResources":False}
 with zipfile.ZipFile(root/"CapsuleOnline.cs3","w",compression=zipfile.ZIP_DEFLATED) as z:
     z.write(dex,"classes.dex")
     z.writestr("manifest.json",json.dumps(manifest,separators=(",",":")))
