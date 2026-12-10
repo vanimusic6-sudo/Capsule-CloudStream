@@ -37,6 +37,7 @@ class CapsulePlugin : Plugin() {
     override fun load(context: Context) {
         val store = Store(context.applicationContext)
         registerMainAPI(CapsuleProvider(store))
+        registerMainAPI(PlaylistProvider(store))
         openSettings = { uiContext ->
             var current=uiContext
             for(i in 0 until 12) {
@@ -83,14 +84,14 @@ internal class Vault(context: Context) {
         return String(c.doFinal(b.copyOfRange(12,b.size)),Charsets.UTF_8)
     }
 }
-private suspend fun fetch(url: String, token: String, max: Int): String = withContext(Dispatchers.IO) {
+internal suspend fun fetch(url: String, token: String, max: Int, accept: String = "application/json"): String = withContext(Dispatchers.IO) {
     require(Rules.host(url) != null && Rules.token(token))
     val c = URL(url).openConnection() as HttpURLConnection
     try {
         c.instanceFollowRedirects=false
         c.connectTimeout=8000
         c.readTimeout=10000
-        c.setRequestProperty("Accept","application/json")
+        c.setRequestProperty("Accept",accept)
         if(token.isNotEmpty()) c.setRequestProperty("Authorization","Bearer " + token)
         check(c.responseCode in 200..299) { "HTTP " + c.responseCode }
         check(c.contentLength <= max)
@@ -121,6 +122,13 @@ internal class Store(context: Context) {
     private fun endpoints()=listOf(prefs.getString("feed","").orEmpty(),prefs.getString("feed2","").orEmpty(),prefs.getString("feed3","").orEmpty())
     private val demo="""[{"id":"bbb","title":"Big Buck Bunny","year":2008,"plot":"© 2008 Blender Foundation / www.bigbuckbunny.org — CC BY 3.0","videos":[{"url":"https://download.blender.org/demo/movies/BBB/bbb_sunflower_1080p_30fps_normal.mp4","quality":1080,"voice":"Без слов"}]}]"""
     fun token()=vault.read("tmdb")
+    fun configGeneration()=generation
+    fun playlistConfigured()=prefs.getBoolean("playlistConfigured",false)
+    suspend fun playlist():List<Channel> {
+        val url=vault.read("iptvPlaylist")
+        if(url.isBlank()||!playlistConfigured()) return emptyList()
+        return PlaylistRules.parse(fetch(url,"",2_000_000,"application/x-mpegURL, text/plain, */*"),hosts()+setOfNotNull(Rules.host(url)))
+    }
     fun hosts()=(prefs.getString("hosts","").orEmpty().split(',').map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }+setOf("download.blender.org")).toSet()
     private fun JSONObject.videos(h: Set<String>)=(optJSONArray("videos")?:JSONArray()).objects().take(30).mapNotNull { v ->
         val u=v.str("url")?.takeIf { Rules.allowed(it,h) } ?: return@mapNotNull null
@@ -187,6 +195,9 @@ internal class Store(context: Context) {
         val feed3=field("HTTPS URL третьего каталога",prefs.getString("feed3","").orEmpty())
         val ft3=field("Bearer-токен третьего каталога",secret=true)
         val clear=CheckBox(a).apply{text="Удалить сохранённые токены";panel.addView(this)}
+        val playlist=field("Персональная HTTPS M3U-ссылка IPTV (пусто — оставить прежнюю)",secret=true)
+        val removePlaylist=CheckBox(a).apply { text="Удалить IPTV-плейлист";panel.addView(this) }
+        panel.addView(TextView(a).apply { text=if(playlistConfigured()) "IPTV: ссылка сохранена" else "IPTV: не подключён. Получи персональную ссылку в личном кабинете поставщика." })
         val local=field("Локальная медиатека JSON (если URL не задан)",prefs.getString("catalog",demo).orEmpty())
         panel.addView(Button(a).apply {
             text="Открыть официальный личный кабинет Skaz"
@@ -222,6 +233,29 @@ internal class Store(context: Context) {
                 }
             }
         })
+        panel.addView(Button(a).apply {
+            text="Проверить IPTV-плейлист"
+            setOnClickListener {
+                val input=playlist.text.toString().trim()
+                val allowed=host.text.toString().split(',').map{it.trim().lowercase(Locale.ROOT)}.filter{it.isNotEmpty()}.toSet()
+                isEnabled=false
+                scope.launch {
+                    try {
+                        val report=withContext(Dispatchers.IO) {
+                            try {
+                                val u=input.ifEmpty { vault.read("iptvPlaylist") }
+                                val domain=Rules.host(u) ?: error("Invalid playlist")
+                                require(u.length<=4096)
+                                val channels=PlaylistRules.parse(fetch(u,"",2_000_000,"application/x-mpegURL, text/plain, */*"),allowed+domain)
+                                "Доступно каналов: ${channels.size}. Если список пуст, проверь разрешённые домены видео."
+                            } catch (x:CancellationException) { throw x }
+                            catch (_:Exception) { "Не удалось получить плейлист. Проверь ссылку и подписку." }
+                        }
+                        AlertDialog.Builder(a).setTitle("IPTV").setMessage(report).setPositiveButton("OK",null).show()
+                    } finally { isEnabled=true }
+                }
+            }
+        })
         val dialog=AlertDialog.Builder(a).setTitle("Capsule Online • Beta").setView(ScrollView(a).apply{addView(panel)}).setNegativeButton("Отмена",null).setPositiveButton("Сохранить",null).create()
         dialog.setOnDismissListener { scope.cancel() }
         dialog.setOnShowListener {
@@ -247,8 +281,15 @@ internal class Store(context: Context) {
                         if(t.isNotEmpty()) updates["tmdb"]=t
                         endpointInputs.filter { it.second.isNotEmpty() }.forEach { (u,s) -> updates[feedKey(u)]=s }
                     }
+                    val playlistInput=playlist.text.toString().trim()
+                    require(playlistInput.isEmpty() || (playlistInput.length<=4096 && Rules.host(playlistInput)!=null))
+                    val hasPlaylist=when {
+                        clear.isChecked || removePlaylist.isChecked -> { updates["iptvPlaylist"]=null;false }
+                        playlistInput.isNotEmpty() -> { updates["iptvPlaylist"]=playlistInput;true }
+                        else -> playlistConfigured()
+                    }
                     vault.save(updates)
-                    prefs.edit().putString("hosts",h.joinToString(",")).putString("feed",endpointInputs[0].first)
+                    prefs.edit().putBoolean("playlistConfigured",hasPlaylist).putString("hosts",h.joinToString(",")).putString("feed",endpointInputs[0].first)
                         .putString("feed2",endpointInputs[1].first).putString("feed3",endpointInputs[2].first).putString("catalog",raw).apply()
                     generation++
                     cache=null
@@ -274,14 +315,15 @@ internal class CapsuleProvider(private val store:Store):MainAPI() {
         val token=try {store.token()} catch (_:Exception){return null}
         if(token.isBlank())return null
         val k=type(i)+"/"+id
+        val cacheKey=store.configGeneration().toString()+":"+k
         val now=android.os.SystemClock.elapsedRealtime()
-        metaCache[k]?.let{if(now-it.first<600_000)return it.second}
+        metaCache[cacheKey]?.let{if(now-it.first<600_000)return it.second}
         return slots.withPermit {
             try {
                 val m=JSONObject(fetch("https://api.themoviedb.org/3/"+k+"?language=ru-RU",token,256_000))
                 if(m.optInt("id")!=id)null else {
                     if(metaCache.size>=300)metaCache.clear()
-                    metaCache[k]=now to m;m
+                    metaCache[cacheKey]=now to m;m
                 }
             }catch(x:CancellationException){throw x}catch(_:Exception){null}
         }

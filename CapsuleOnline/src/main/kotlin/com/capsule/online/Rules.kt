@@ -34,7 +34,7 @@ internal object Rules {
             for (item in items) {
                 val kind = if (item.series) "tv" else "movie"
                 val key = item.tmdb?.let { "tmdb_${kind}_$it" }
-                    ?: if (index == 0 && !item.id.startsWith("tmdb_") && !item.id.startsWith("src_")) item.id else "src_" + digest(endpoint + ":" + item.id).take(48)
+                    ?: "src_" + digest(endpoint + "\u0000" + item.id).take(48)
                 val tagged = item.copy(
                     videos = item.videos.map { it.copy(source = index) },
                     episodes = item.episodes.map { ep -> ep.copy(videos = ep.videos.map { it.copy(source = index) }) }

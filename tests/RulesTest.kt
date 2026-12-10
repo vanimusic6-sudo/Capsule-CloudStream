@@ -27,5 +27,13 @@ fun main() {
     val tv1=first.copy(videos=emptyList(),episodes=listOf(ep1))
     val tv2=second.copy(videos=emptyList(),episodes=listOf(ep2))
     check(Rules.mergeCatalogs(listOf("one" to listOf(tv1),"two" to listOf(tv2))).single().episodes.single().videos.size==2)
+    check(Rules.mergeCatalogs(catalogs.reversed()).map { it.id }.toSet()==ids.toSet())
+    val list="#EXTM3U\n#EXTINF:-1 tvg-id=\"one\" group-title=\"News, local\",Channel 1\nhttps://media.example.org/live.m3u8?token=secret\n#EXTINF:-1,Unsafe\nhttps://evil.example.org/live.m3u8\n"
+    val channel=PlaylistRules.parse(list,h).single()
+    check(channel.title=="Channel 1" && channel.group=="News, local")
+    check(!channel.id.contains("secret"))
+    check(PlaylistRules.parse(list.replace("token=secret","token=other"),h).single().id==channel.id)
+    check(runCatching { PlaylistRules.parse("#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:5,\nhttps://media.example.org/chunk.ts",h) }.isFailure)
+    check(PlaylistRules.parse("#EXTM3U\n#EXTINF:-1,No URL",h).isEmpty())
     println("Rules checks passed")
 }

@@ -1,7 +1,7 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins { kotlin("jvm") }
-version = 4
+version = 5
 val sdkRoot = providers.environmentVariable("ANDROID_HOME").orElse(providers.environmentVariable("ANDROID_SDK_ROOT"))
 val androidJar = sdkRoot.map { file("$it/platforms/android-35/android.jar") }
 val hostJar = rootProject.layout.projectDirectory.file(".ci/host/classes.jar")
