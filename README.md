@@ -1,1 +1,21 @@
-# Capsule-CloudStream
+# Capsule Online for CloudStream (Beta 0.3)
+
+Independent Kotlin extension, migrated from the successful build of Capsule Online 0.2. No private Cinema history, third-party Lampa/Skaz code, tokens or credentials are included.
+
+## Install
+Add this repository URL in CloudStream → Settings → Extensions → Add repository:
+
+https://raw.githubusercontent.com/vanimusic6-sudo/Capsule-CloudStream/main/repo.json
+
+The plugin is listed after the build and publish jobs complete. Beta targets the pinned CloudStream pre-release SDK; stable client compatibility and actual device playback are not established. No public package should be listed before CI passes.
+
+## Content and settings
+Built-in samples: Big Buck Bunny (© 2008 Blender Foundation, CC BY 3.0; https://peach.blender.org/about/); Strike (1925), Russian intertitles, public domain in Russia and the US according to https://commons.wikimedia.org/wiki/File:Strike_(1925).webm; check local rights.
+
+Add your own authorized HTTPS JSON catalog and optional Bearer token issued by its operator. For TMDB metadata, enter your personal TMDB API Read Access Token. Tokens are encrypted with Android Keystore and bound to their catalog endpoint. No tokens are embedded in the extension. Search is limited to the imported catalog; it is not a full TMDB browsing service.
+
+Catalog: JSON array with id, title, optional tmdbId, year, plot, poster, videos and episodes. Videos contain url, quality (height), voice. Episodes contain season, episode, title, videos. Optional cub object contains plot/poster exported with permission; no live CUB integration.
+
+Skaz login button opens the website only. No verified third-party authentication or playback API, no old Lampa extractors. Native playback/downloads/casting are delegated to CloudStream, not tested on-device. HTTPS exact hostname validation is not a network sandbox: player redirects, nested playlist URLs and DNS are outside this extension's enforcement. Use trusted catalog operators. Full dependency/security audit and TMDB logo attribution remain pending before stable release. No project license selected by owner yet; public source does not itself grant reuse rights.
+
+This product uses the TMDB API but is not endorsed or certified by TMDB.

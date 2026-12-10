@@ -1,0 +1,8 @@
+{
+  "name": "Capsule Online",
+  "description": "Capsule Online — Russian metadata and authorized media catalogs (Beta)",
+  "manifestVersion": 1,
+  "pluginLists": [
+    "https://raw.githubusercontent.com/vanimusic6-sudo/Capsule-CloudStream/main/dist/plugins.json"
+  ]
+}

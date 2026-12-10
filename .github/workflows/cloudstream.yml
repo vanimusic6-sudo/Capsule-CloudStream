@@ -1,0 +1,96 @@
+name: Build and publish Capsule Online
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'CapsuleOnline/**'
+      - 'tests/**'
+      - '.ci/**'
+      - '*.gradle.kts'
+      - '.github/workflows/cloudstream.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: capsule-public-build
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.5.0'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;36.0.0"
+          log-accepted-android-sdk-licenses: false
+      - name: Fetch pinned public CloudStream SDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p .ci/host
+          gh api -H 'Accept: application/octet-stream' /repos/recloudstream/cloudstream/releases/assets/852020677 > .ci/host/classes.jar
+          echo '935f2f554bc4337a63e88e2d75c180e6cdb46a43bf5f060064b623fcccb24255  .ci/host/classes.jar' | sha256sum --check
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+      - name: Compile Kotlin and run validation tests
+        run: gradle --no-daemon :CapsuleOnline:jar :CapsuleOnline:checkRules :CapsuleOnline:stageDexClasspath
+      - name: Package CS3
+        run: bash .ci/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: capsule-cloudstream-beta
+          path: CapsuleOnline/build/CapsuleOnline.cs3
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/download-artifact@v4
+        with:
+          name: capsule-cloudstream-beta
+          path: staging
+      - name: Publish verified package and manifest together
+        run: |
+          set -euo pipefail
+          # Do not publish an older package if source changed during compilation.
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir -p dist
+          python3 - <<'PY'
+          import hashlib, json, pathlib, shutil, zipfile
+          source=pathlib.Path("staging/CapsuleOnline.cs3")
+          with zipfile.ZipFile(source) as z:
+              assert z.testzip() is None and set(z.namelist())=={"manifest.json","classes.dex"}
+              manifest=json.loads(z.read("manifest.json"))
+              assert manifest["pluginClassName"]=="com.capsule.online.CapsulePlugin"
+              assert manifest["name"]=="CapsuleOnline"
+              assert type(manifest["version"]) is int and manifest["version"]>0
+              assert z.read("classes.dex").startswith(b"dex\n")
+          version=manifest["version"]
+          target=pathlib.Path("dist")/f"CapsuleOnline-{version}.cs3"
+          if target.exists() and target.read_bytes()!=source.read_bytes():
+              raise SystemExit("Version already published with different bytes; increment version")
+          shutil.copyfile(source,target)
+          entry=dict(url="https://raw.githubusercontent.com/vanimusic6-sudo/Capsule-CloudStream/main/"+str(target),status=3,version=version,name="Capsule Online",internalName="CapsuleOnline",authors=["Capsule"],description="Beta: open sample films and authorized personal catalog; Russian TMDB metadata",fileSize=target.stat().st_size,repositoryUrl="https://github.com/vanimusic6-sudo/Capsule-CloudStream",language="ru",tvTypes=["Movie","TvSeries"],apiVersion=1,fileHash=hashlib.sha256(target.read_bytes()).hexdigest())
+          pathlib.Path("dist/plugins.json").write_text(json.dumps([entry],ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dist
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Publish verified Capsule Online CS3"
+          git push origin HEAD:main
