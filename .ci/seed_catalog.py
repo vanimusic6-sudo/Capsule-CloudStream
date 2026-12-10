@@ -11,6 +11,8 @@ def get(url, params):
                 payload=response.read(4_000_001)
                 if len(payload)>4_000_000: raise ValueError("Response too large")
                 return json.loads(payload)
+        except ValueError:
+            raise
         except Exception:
             if attempt==2: raise
             time.sleep(2*(attempt+1))
@@ -21,7 +23,20 @@ def films(genre):
     ids=[x["title"] for x in wiki(dict(action="query",list="search",srnamespace="0",srlimit="24",srsearch=q,srprop=""))["query"]["search"]]
     ids=[x for x in ids if x.startswith("Q") and x[1:].isdigit()]
     if not ids: return []
-    entities=wiki(dict(action="wbgetentities",ids="|".join(ids),props="labels|claims",languages="ru|en"))["entities"]
+    # Each response has the original byte limit; split only oversized requests.
+    def batch(part):
+        try:
+            return wiki(dict(action="wbgetentities",ids="|".join(part),props="labels|claims",languages="ru|en"))["entities"]
+        except ValueError as exc:
+            if str(exc)!="Response too large": raise
+            if len(part)==1:
+                print("Skipping oversized public entity",part[0])
+                return {}
+            mid=len(part)//2
+            return {**batch(part[:mid]),**batch(part[mid:])}
+    entities={}
+    for start in range(0,len(ids),4):
+        entities.update(batch(ids[start:start+4]))
     result=[]
     for key in ids:
         e=entities.get(key,{})
