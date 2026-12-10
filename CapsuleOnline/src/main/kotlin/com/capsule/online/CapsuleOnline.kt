@@ -334,12 +334,12 @@ internal class Store(context: Context) {
                             }}
                             val vod=async { report("Lampac") {
                                 val key=if(clearing) "" else inputToken.ifEmpty{vault.read("vod:"+Rules.digest(root))}
-                                val url=VodRules.query(root+"/lite/withsearch",if(key.isBlank())emptyMap()else mapOf("token" to key))
+                                val url=VodRules.query(root+"/lite/events",mapOf("id" to "550","tmdb_id" to "550","source" to "tmdb","serial" to "0","life" to "false","rjson" to "true")+(if(key.isBlank())emptyMap()else mapOf("token" to key)))
                                 val raw=fetch(url,"",256_000)
                                 val trimmed=raw.trimStart()
                                 if(trimmed.startsWith("[")) {
                                     val count=JSONArray(trimmed).length()
-                                    "API ответил, источников поиска: $count. Это не подтверждает доступ к видео."
+                                    "API вернул $count записей источников. Это не подтверждает воспроизведение."
                                 } else {
                                     val obj=JSONObject(trimmed)
                                     val denied=AccessResponse.denial(obj,root)
@@ -347,6 +347,7 @@ internal class Store(context: Context) {
                                         noteAccess(root,denied.actionUrl)
                                         if(denied.actionUrl!=null)"сервер требует вход; доступна ссылка на сайт сервиса" else "сервер требует вход; проверенной ссылки нет"
                                     } else if(obj.optBoolean("rch",false))"сервер требует неподдерживаемый клиентский мост"
+                                    else if(obj.optJSONArray("online")!=null)"API ответил; источников: "+obj.optJSONArray("online")!!.length()+". Воспроизведение не проверено."
                                     else "неподдерживаемый ответ API"
                                 }
                             }}

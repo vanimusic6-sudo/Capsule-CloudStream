@@ -80,7 +80,6 @@ internal class LampacProvider(private val store:Store):MainAPI() {
         val p=page.coerceIn(1,500)
         val result=fallback({
             if(section.tmdbGenre!=null&&!customMetadata())error("Use genre catalog")
-            if(section.ranked&&kind=="movie"&&!customMetadata())error("Use ranked metadata")
             metadataChoice({
                 val path=if(section.tmdbGenre!=null)"discover/"+kind else kind+"/"+(if(section.ranked)"top_rated" else "popular")
                 val args=mutableMapOf("page" to p.toString())
@@ -116,8 +115,14 @@ internal class LampacProvider(private val store:Store):MainAPI() {
             }}.awaitAll().flatten() }
         },{
             hostMetadata.search(q,1)?.items.orEmpty().filter{it.type==TvType.Movie||it.type==TvType.TvSeries}
-        }).also{check(it.isNotEmpty())}},{PublicCatalog.search(q).map{publicCard(it)}})
-        return (open+results).distinctBy{it.url}
+        }).also{check(it.isNotEmpty())}},{emptyList()})
+        val other=try{PublicCatalog.search(q).map{publicCard(it)}}catch(x:CancellationException){throw x}catch(_:Exception){emptyList()}
+        // Deduplicate only matching title + year + media type, preserving TMDB's richer record.
+        // Never merge different years or film/series based on title alone.
+        return (open+results+other).distinctBy{r->
+            val year=when(r){is MovieSearchResponse->r.year;is TvSeriesSearchResponse->r.year;else->null}
+            if(year==null)r.url else Rules.norm(r.name)+"|"+year+"|"+r.type
+        }.take(100)
     }
     private fun parseId(url:String):Pair<String,Int>? {
         return TmdbRules.titleId(url,mainUrl)
@@ -314,19 +319,21 @@ internal class LampacProvider(private val store:Store):MainAPI() {
         catch(x:UnsupportedVodResponse){throw ErrorLoadingException(x.message.orEmpty())}
         catch(_:Exception){throw ErrorLoadingException("Не удалось получить каталог видеопровайдеров")}
         val found=mutableSetOf<String>()
+        var accessDenied=false
         // Cap concurrent work, preserve source priority, stop after enough usable results.
         for(batch in sources.chunked(2)) {
             val results=coroutineScope{batch.map{s->async{
-                val videos=try{withTimeoutOrNull(25_000){resolve(c,t,s,season,episode)}?:emptyList()}
+                try{Triple(s,withTimeoutOrNull(25_000){resolve(c,t,s,season,episode)}?:emptyList(),false)}
                 catch(x:CancellationException){throw x}
-                catch(x:AccessRequired){store.noteAccess(c.root,x.actionUrl);emptyList()}
-                s to videos
+                catch(x:AccessRequired){store.noteAccess(c.root,x.actionUrl);Triple(s,emptyList<Video>(),true)}
             }}.awaitAll()}
-            for((source,vs) in results)for(video in vs){
+            accessDenied=accessDenied||results.any{it.third}
+            for((source,vs,_) in results)for(video in vs){
                 if(found.add(video.url))callback(newExtractorLink(name,source.name+" • "+video.voice,video.url){quality=video.quality})
             }
             if(found.size>=12)break
         }
+        if(found.isEmpty()&&accessDenied)throw ErrorLoadingException("Видеосервер требует авторизацию. Открой настройки Capsule Online и проверь запрос доступа.")
         if(found.isEmpty())throw ErrorLoadingException("Авторизованный сервер не предоставил поддерживаемый поток. Проверь доступ, разрешённые домены видео и формат ответа.")
         return true
     }
