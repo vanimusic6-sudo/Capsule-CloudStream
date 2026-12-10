@@ -1,15 +1,15 @@
 [
   {
-    "url": "https://raw.githubusercontent.com/vanimusic6-sudo/Capsule-CloudStream/main/dist/CapsuleOnline-6.cs3",
+    "url": "https://raw.githubusercontent.com/vanimusic6-sudo/Capsule-CloudStream/main/dist/CapsuleOnline-7.cs3",
     "status": 3,
-    "version": 6,
+    "version": 7,
     "name": "Capsule Online",
     "internalName": "CapsuleOnline",
     "authors": [
       "Capsule"
     ],
     "description": "Beta: authorized Lampac VOD and personal catalogs; Russian TMDB metadata; Skaz login not supported",
-    "fileSize": 86232,
+    "fileSize": 90695,
     "repositoryUrl": "https://github.com/vanimusic6-sudo/Capsule-CloudStream",
     "language": "ru",
     "tvTypes": [
@@ -17,6 +17,6 @@
       "TvSeries"
     ],
     "apiVersion": 1,
-    "fileHash": "7a8b3693548ee8da5b0c69d6449402f4fd2eeae29ae334ebf39dba68f0d580a0"
+    "fileHash": "4373f4315994328c3b521b3aebf330be99d80ba8075d60f3d6920964d8409fb1"
   }
 ]
