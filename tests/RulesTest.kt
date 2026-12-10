@@ -43,5 +43,16 @@ fun main() {
     check(!VodRules.streamAllowed(cfg,"https://media.example.org/lite/video"))
     check(!VodRules.streamAllowed(cfg,"https://evil.example.org/video"))
     check(VodRules.httpMessage(401)==VodRules.httpMessage(403))
+    val v3="0123456789abcdef0123456789abcdef"
+    val v4="eyJheader.eyJpayload.signature"
+    check(TmdbRules.valid(v3)&&TmdbRules.valid(v4))
+    check(TmdbRules.normalize(" Bearer "+v4+" ")==v4)
+    check(!TmdbRules.valid("wrong key"))
+    val req3=TmdbRules.request("movie/popular",mapOf("page" to "1"),v3)
+    check(req3.bearer.isEmpty()&&req3.url.contains("api_key="+v3))
+    val req4=TmdbRules.request("search/movie",mapOf("query" to "a&b"),v4)
+    check(req4.bearer==v4&&!req4.url.contains(v4)&&req4.url.contains("a%26b"))
+    check(runCatching{TmdbRules.request("../evil",emptyMap(),v3)}.isFailure)
+    check(runCatching{TmdbRules.request("movie/popular",emptyMap(),"")}.isFailure)
     println("Rules checks passed")
 }

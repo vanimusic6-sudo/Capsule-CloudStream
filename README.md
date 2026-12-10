@@ -21,3 +21,6 @@ Capsule VOD is an independent client for the documented Lampac JSON API (https:/
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 The VOD settings include a diagnostic for TMDB and the authorized Lampac API. API reachability is not proof of entitlement or successful video playback. Unsupported streams remain excluded. The published plugin must not be treated as completed Skaz integration.
+
+## 0.7 catalog fix
+The primary provider is now Capsule Online (TMDB browsing); personal catalogs are under Capsule Library. Existing provider-specific bookmarks may need reselection. Browsing, search and details no longer depend on a configured VOD server. Both user-owned v3 API keys and v4 read tokens are supported. The separate TMDB check tests an actual popular catalog request. No TMDB credentials are distributed, and network restrictions are not bypassed. Successful metadata is cached in memory briefly. Skaz account binding remains unsupported; browser sign-in alone does not transfer a session.

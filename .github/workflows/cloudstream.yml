@@ -57,7 +57,7 @@ jobs:
           path: CapsuleOnline/build/CapsuleOnline.cs3
           if-no-files-found: error
   publish:
-    if: (github.event_name == 'workflow_dispatch' && inputs.publish_release == true) || (github.event_name == 'push' && github.event.head_commit.message == 'Publish Capsule Online 0.6 beta')
+    if: (github.event_name == 'workflow_dispatch' && inputs.publish_release == true) || (github.event_name == 'push' && github.event.head_commit.message == 'Publish Capsule Online 0.7 beta')
     needs: build
     runs-on: ubuntu-latest
     permissions:

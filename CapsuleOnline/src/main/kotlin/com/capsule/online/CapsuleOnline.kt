@@ -36,8 +36,8 @@ import java.util.concurrent.ConcurrentHashMap
 class CapsulePlugin : Plugin() {
     override fun load(context: Context) {
         val store = Store(context.applicationContext)
-        registerMainAPI(CapsuleProvider(store))
         registerMainAPI(LampacProvider(store))
+        registerMainAPI(CapsuleProvider(store))
         openSettings = { uiContext ->
             var current=uiContext
             for(i in 0 until 12) {
@@ -127,6 +127,7 @@ internal class Store(context: Context) {
     private fun endpoints()=listOf(prefs.getString("feed","").orEmpty(),prefs.getString("feed2","").orEmpty(),prefs.getString("feed3","").orEmpty())
     private val demo="""[{"id":"bbb","title":"Big Buck Bunny","year":2008,"plot":"© 2008 Blender Foundation / www.bigbuckbunny.org — CC BY 3.0","videos":[{"url":"https://download.blender.org/demo/movies/BBB/bbb_sunflower_1080p_30fps_normal.mp4","quality":1080,"voice":"Без слов"}]}]"""
     fun token()=vault.read("tmdb")
+    fun settingsGeneration()=generation
     fun vodConfig():VodConfig? {
         val root=prefs.getString("vodRoot","").orEmpty()
         return if(root.isBlank()) null else VodConfig(root,vault.read("vod:"+Rules.digest(root)),hosts()+setOfNotNull(Rules.host(root)))
@@ -188,7 +189,12 @@ internal class Store(context: Context) {
             panel.addView(TextView(a).apply{text=label})
             return EditText(a).apply { setText(value);inputType=if(secret) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE;maxLines=if(secret)1 else 8;panel.addView(this) }
         }
-        val tm=field("TMDB Read Access Token (пусто — оставить прежний)",secret=true)
+        val tm=field("TMDB API Key (v3) или Read Access Token (v4)",secret=true)
+        panel.addView(TextView(a).apply{text=if(runCatching{token().isNotBlank()}.getOrDefault(false))"TMDB: ключ сохранён (пустое поле оставит его без изменений)" else "TMDB: ключ не задан. Для каталога нужен собственный ключ TMDB."})
+        panel.addView(Button(a).apply{
+            text="Получить ключ TMDB"
+            setOnClickListener{try{a.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://www.themoviedb.org/settings/api")))}catch(_:Exception){Toast.makeText(a,"Открой themoviedb.org/settings/api",Toast.LENGTH_LONG).show()}}
+        })
         val host=field("Разрешённые домены видео, через запятую",prefs.getString("hosts","").orEmpty())
         val feed=field("HTTPS URL разрешённого JSON-каталога",prefs.getString("feed","").orEmpty())
         val ft=field("Bearer-токен каталога (пусто — оставить прежний)",secret=true)
@@ -205,8 +211,33 @@ internal class Store(context: Context) {
             text="Открыть официальный личный кабинет Skaz"
             setOnClickListener { try { a.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://skaz.tv/lk/"))) } catch (_:Exception) {} }
         })
-        panel.addView(TextView(a).apply{text="Skaz: привязка к этому расширению не поддерживается. This product uses the TMDB API but is not endorsed or certified by TMDB. themoviedb.org"})
+        panel.addView(TextView(a).apply{text="Вход Skaz в браузере не привязывает CloudStream. Используй официальный личный кабинет; API стороннего VOD-клиента не подтверждён. This product uses the TMDB API but is not endorsed or certified by TMDB. themoviedb.org"})
         val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
+        panel.addView(Button(a).apply{
+            text="Проверить только TMDB"
+            setOnClickListener{
+                val input=TmdbRules.normalize(tm.text.toString())
+                if(!TmdbRules.valid(input)){tm.error="Нужен API Key или Read Access Token";return@setOnClickListener}
+                val clearing=clear.isChecked
+                isEnabled=false
+                scope.launch{
+                    try{
+                        val report=withContext(Dispatchers.IO){
+                            try{
+                                val key=if(clearing)"" else input.ifEmpty{token()}
+                                if(key.isBlank())"Ключ TMDB не задан" else {
+                                    val obj=tmdbFetch("movie/popular",mapOf("page" to "1"),key)
+                                    val count=obj.optJSONArray("results")?.length()?:error("Invalid catalog")
+                                    "TMDB доступен. Фильмов на первой странице: $count"
+                                }
+                            }catch(x:CancellationException){throw x}
+                            catch(x:Exception){x.message?.takeIf{it.startsWith("TMDB:")} ?: "Не удалось открыть каталог TMDB"}
+                        }
+                        if(!a.isFinishing&&!a.isDestroyed) AlertDialog.Builder(a).setTitle("TMDB").setMessage(report).setPositiveButton("OK",null).show()
+                    }finally{isEnabled=true}
+                }
+            }
+        })
         panel.addView(Button(a).apply {
             text="Проверить подключение к каталогам"
             setOnClickListener {
@@ -240,9 +271,9 @@ internal class Store(context: Context) {
             setOnClickListener {
                 val root=vodRoot.text.toString().trim().trimEnd('/')
                 val inputToken=vodToken.text.toString().trim()
-                val tmInput=tm.text.toString().trim()
+                val tmInput=TmdbRules.normalize(tm.text.toString())
                 val clearing=clear.isChecked
-                if(!VodRules.root(root)||!Rules.token(inputToken)||!Rules.token(tmInput)) {
+                if(!VodRules.root(root)||!Rules.token(inputToken)||!TmdbRules.valid(tmInput)) {
                     Toast.makeText(a,"Проверь HTTPS адрес и токены",Toast.LENGTH_LONG).show()
                     return@setOnClickListener
                 }
@@ -259,7 +290,7 @@ internal class Store(context: Context) {
                             val meta=async { report("TMDB") {
                                 val key=if(clearing) "" else tmInput.ifEmpty{vault.read("tmdb")}
                                 if(key.isBlank()) "токен не задан" else {
-                                    val response=JSONObject(fetch("https://api.themoviedb.org/3/configuration",key,256_000))
+                                    val response=tmdbFetch("configuration",emptyMap(),key)
                                     check(response.optJSONObject("images")!=null)
                                     "токен принят"
                                 }
@@ -293,9 +324,9 @@ internal class Store(context: Context) {
                     val root=vodRoot.text.toString().trim().trimEnd('/')
                     val vt=vodToken.text.toString().trim()
                     require((root.isEmpty()&&vt.isEmpty()||VodRules.root(root))&&Rules.token(vt))
-                    val t=tm.text.toString().trim()
+                    val t=TmdbRules.normalize(tm.text.toString())
                     val endpointInputs=listOf(feed to ft,feed2 to ft2,feed3 to ft3).map { (u,s) -> u.text.toString().trim() to s.text.toString().trim() }
-                    require(Rules.token(t)&&endpointInputs.all { (u,s) -> Rules.token(s) && (u.isEmpty() && s.isEmpty() || Rules.endpoint(u)) })
+                    require(TmdbRules.valid(t)&&endpointInputs.all { (u,s) -> Rules.token(s) && (u.isEmpty() && s.isEmpty() || Rules.endpoint(u)) })
                     val active=endpointInputs.map { it.first }.filter { it.isNotEmpty() }
                     require(active.distinct().size==active.size)
                     val h=host.text.toString().split(',').map{it.trim().lowercase(Locale.ROOT)}.filter{it.isNotEmpty()}.toSet()
@@ -332,7 +363,7 @@ internal class Store(context: Context) {
 }
 internal class CapsuleProvider(private val store:Store):MainAPI() {
     override var mainUrl="https://capsule.invalid"
-    override var name="Capsule Online"
+    override var name="Capsule Library"
     override var lang="ru"
     override val supportedTypes=setOf(TvType.Movie,TvType.TvSeries)
     override val hasMainPage=true
@@ -346,14 +377,15 @@ internal class CapsuleProvider(private val store:Store):MainAPI() {
         val token=try {store.token()} catch (_:Exception){return null}
         if(token.isBlank())return null
         val k=type(i)+"/"+id
+        val cacheKey=store.settingsGeneration().toString()+":"+k
         val now=android.os.SystemClock.elapsedRealtime()
-        metaCache[k]?.let{if(now-it.first<600_000)return it.second}
+        metaCache[cacheKey]?.let{if(now-it.first<600_000)return it.second}
         return slots.withPermit {
             try {
-                val m=JSONObject(fetch("https://api.themoviedb.org/3/"+k+"?language=ru-RU",token,256_000))
+                val m=tmdbFetch(k,emptyMap(),token)
                 if(m.optInt("id")!=id)null else {
                     if(metaCache.size>=300)metaCache.clear()
-                    metaCache[k]=now to m;m
+                    metaCache[cacheKey]=now to m;m
                 }
             }catch(x:CancellationException){throw x}catch(_:Exception){null}
         }
@@ -380,11 +412,10 @@ internal class CapsuleProvider(private val store:Store):MainAPI() {
         if(matches.size>=40) return cards(matches.take(40))
         val token=try { store.token() } catch (_:Exception) { "" }
         if(token.isBlank()) return cards(matches)
-        val encoded=java.net.URLEncoder.encode(query.trim().take(300),"UTF-8")
-        val remote=coroutineScope {
+         val remote=coroutineScope {
             listOf("movie","tv").map { kind -> async {
                 try {
-                    val obj=JSONObject(fetch("https://api.themoviedb.org/3/search/"+kind+"?language=ru-RU&include_adult=false&query="+encoded,token,256_000))
+                    val obj=tmdbFetch("search/"+kind,mapOf("include_adult" to "false","query" to query.trim().take(300)),token)
                     (obj.optJSONArray("results")?:JSONArray()).objects().mapNotNull { hit ->
                         hit.optInt("id",0).takeIf { it>0 }?.let { kind to it }
                     }.toSet()

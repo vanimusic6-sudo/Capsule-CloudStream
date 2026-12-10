@@ -15,18 +15,31 @@ private data class Title(val kind:String,val id:Int,val name:String,val original
 private data class Source(val name:String,val url:String,val index:Int)
 internal class LampacProvider(private val store:Store):MainAPI() {
     override var mainUrl="https://capsule.invalid/vod"
-    override var name="Capsule VOD"
+    override var name="Capsule Online"
     override var lang="ru"
     override val supportedTypes=setOf(TvType.Movie,TvType.TvSeries)
     override val hasMainPage=true
     override val mainPage=mainPageOf("movie" to "Популярные фильмы","tv" to "Популярные сериалы")
     private val slots=Semaphore(4)
     private val resolveSlots=Semaphore(1)
+    private val metadataCache=java.util.concurrent.ConcurrentHashMap<String,Pair<Long,JSONObject>>()
     private fun cfg()=store.vodConfig()?:error("Настрой HTTPS сервер Lampac в Capsule Online")
     private suspend fun tmdb(path:String,params:Map<String,String> = emptyMap()):JSONObject {
         val token=store.token()
-        check(token.isNotBlank()){"Укажи TMDB Read Access Token в настройках"}
-        return slots.withPermit { JSONObject(fetch(VodRules.query("https://api.themoviedb.org/3/"+path,mapOf("language" to "ru-RU")+params),token,512_000)) }
+        check(token.isNotBlank()){"Открой настройки расширения Capsule Online и добавь ключ TMDB"}
+        val key=store.settingsGeneration().toString()+":"+path+":"+params.toSortedMap()
+        val now=android.os.SystemClock.elapsedRealtime()
+        val previous=metadataCache[key]
+        if(previous!=null&&now-previous.first<120_000)return previous.second
+        return slots.withPermit{
+            try{
+                val result=tmdbFetch(path,params,token)
+                if(metadataCache.size>=120)metadataCache.clear()
+                metadataCache[key]=android.os.SystemClock.elapsedRealtime() to result
+                result
+            }catch(x:CancellationException){throw x}
+            catch(x:Exception){if(previous!=null&&now-previous.first<1_800_000)previous.second else throw x}
+        }
     }
     private fun card(o:JSONObject,kind:String):SearchResponse? {
         val id=o.optInt("id",0)
@@ -39,7 +52,6 @@ internal class LampacProvider(private val store:Store):MainAPI() {
         else newMovieSearchResponse(title,url){year=y;posterUrl=poster}
     }
     override suspend fun getMainPage(page:Int,request:MainPageRequest):HomePageResponse {
-        cfg()
         val kind=request.data.takeIf{it=="movie"||it=="tv"}?:return newHomePageResponse(request,emptyList(),false)
         val p=page.coerceIn(1,500)
         val m=tmdb("$kind/popular",mapOf("page" to p.toString()))
@@ -47,7 +59,6 @@ internal class LampacProvider(private val store:Store):MainAPI() {
         return newHomePageResponse(request,cards,p<m.optInt("total_pages",1).coerceAtMost(500))
     }
     override suspend fun search(query:String):List<SearchResponse> {
-        cfg()
         val q=query.trim().take(300)
         if(q.isBlank())return emptyList()
         return coroutineScope { listOf("movie","tv").map{kind->async{
@@ -76,7 +87,6 @@ internal class LampacProvider(private val store:Store):MainAPI() {
         r.duration=o.optInt("runtime",0).takeIf{it>0}
     }
     override suspend fun load(url:String):LoadResponse? {
-        cfg()
         val (kind,id)=parseId(url)?:return null
         val o=details(kind,id)
         val t=title(o,kind,id)
